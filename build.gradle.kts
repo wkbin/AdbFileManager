@@ -14,7 +14,6 @@ repositories {
     maven("https://jitpack.io") {
         content { includeGroup("com.github.Flyfish233") }
     }
-    maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
     google()
 }
 
