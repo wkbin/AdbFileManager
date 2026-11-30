@@ -55,9 +55,17 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "MainKt"
+        // Use the compilation toolchain for jlink and jpackage as well.
+        javaHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile.absolutePath
         jvmArgs += "--enable-native-access=ALL-UNNAMED"
 
         buildTypes.release.proguard {
@@ -107,11 +115,5 @@ compose.desktop {
                 // 不设置 debPackageVersion，避免重复添加版本号
             }
         }
-    }
-}
-
-java {
-    toolchain {
-        languageVersion.set(JavaLanguageVersion.of(25))
     }
 }

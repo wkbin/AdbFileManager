@@ -109,6 +109,26 @@ jobs:
       - name: Run tests
         run: bash ./gradlew test --no-daemon --stacktrace
 
+      - name: Verify Windows package runtime
+        if: runner.os == 'Windows'
+        run: |
+          bash ./gradlew createReleaseDistributable --no-daemon --stacktrace
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          image = Path('build/compose/binaries/main-release/app/AdbFileManager-win')
+          release = (image / 'runtime/release').read_text(encoding='utf-8')
+          java_major = int(re.search(r'^JAVA_VERSION="(\d+)', release, re.MULTILINE)[1])
+          app_jar, = (image / 'app').glob('FileManager-*.jar')
+          with ZipFile(app_jar) as jar, jar.open('MainKt.class') as entry:
+              class_major = int.from_bytes(entry.read(8)[6:8], 'big')
+          if class_major > java_major + 44:
+              raise SystemExit(f'MainKt requires Java {class_major - 44}, but the package bundles Java {java_major}')
+          print(f'MainKt targets Java {class_major - 44}, and the package bundles Java {java_major}')
+          PY
+
       - name: Build native installer
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         run: bash ./gradlew packageReleaseDistributionForCurrentOS --no-daemon --stacktrace
