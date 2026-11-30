@@ -56,9 +56,9 @@ fun RenameDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.6f)
+                .widthIn(max = 480.dp).fillMaxWidth()
                 .wrapContentHeight()
                 .padding(16.dp),
             shape = FluentTheme.shapes.overlay,
@@ -76,7 +76,7 @@ fun RenameDialog(
                         imageVector = Icons.Regular.Edit,
                         contentDescription = null,
                         tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Text(

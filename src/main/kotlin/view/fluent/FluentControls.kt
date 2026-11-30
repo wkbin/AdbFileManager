@@ -1,11 +1,21 @@
 package view.fluent
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +33,7 @@ import io.github.composefluent.ProvideTextStyle
 import io.github.composefluent.background.Layer
 import io.github.composefluent.component.*
 import io.github.composefluent.scheme.VisualStateScheme
+import io.github.composefluent.scheme.collectVisualState
 
 // Shared application layouts keep existing action/state contracts while Fluent owns controls.
 @Composable
@@ -34,6 +45,60 @@ fun Surface(
 ) {
     Layer(modifier = modifier, shape = shape, color = color, border = null,
         content = content)
+}
+
+/** Shared opaque Fluent overlay for application dialogs. */
+@Composable
+fun DialogSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = FluentTheme.shapes.overlay,
+    color: Color = FluentTheme.colors.background.solid.tertiary,
+    content: @Composable () -> Unit
+) {
+    Layer(
+        modifier = modifier,
+        shape = shape,
+        color = color,
+        border = BorderStroke(1.dp, FluentTheme.colors.stroke.surface.default),
+        content = content
+    )
+}
+
+@Composable
+fun ScrollableColumn(
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ScrollbarContainer(adapter = rememberScrollbarAdapter(scrollState), modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(scrollState),
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = horizontalAlignment,
+            content = content
+        )
+    }
+}
+
+@Composable
+fun ScrollableList(
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: LazyListScope.() -> Unit
+) {
+    ScrollbarContainer(adapter = rememberScrollbarAdapter(state), modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = state,
+            contentPadding = contentPadding,
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
+    }
 }
 
 object CardDefaults {
@@ -187,23 +252,39 @@ fun AlertDialog(
     textContentColor: Color = FluentTheme.colors.text.text.primary
 ) {
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Layer(modifier = modifier.widthIn(min = 320.dp, max = 540.dp), shape = shape, color = containerColor) {
+        DialogSurface(modifier = modifier.widthIn(max = 540.dp).heightIn(max = 720.dp), shape = shape, color = containerColor) {
             Column {
-                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    icon?.invoke()
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     title?.let {
-                        androidx.compose.runtime.CompositionLocalProvider(io.github.composefluent.LocalContentColor provides titleContentColor) {
-                            ProvideTextStyle(FluentTheme.typography.subtitle, it)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            icon?.let { symbol ->
+                                Box(Modifier.size(24.dp), propagateMinConstraints = true) { symbol() }
+                            }
+                            Box(Modifier.weight(1f)) {
+                                androidx.compose.runtime.CompositionLocalProvider(io.github.composefluent.LocalContentColor provides titleContentColor) {
+                                    ProvideTextStyle(FluentTheme.typography.subtitle, it)
+                                }
+                            }
                         }
                     }
+                    if (title == null) icon?.invoke()
                     text?.let {
                         androidx.compose.runtime.CompositionLocalProvider(io.github.composefluent.LocalContentColor provides textContentColor) { it() }
                     }
                 }
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    dismissButton?.invoke()
-                    confirmButton()
+                Surface(color = FluentTheme.colors.background.solid.base) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        dismissButton?.invoke()
+                        confirmButton()
+                    }
                 }
             }
         }
@@ -220,26 +301,55 @@ fun OutlinedTextField(
     textStyle: TextStyle = FluentTheme.typography.body,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions()
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val colors = if (isError) errorTextFieldColors() else TextFieldDefaults.defaultTextFieldColors()
+    val color = colors.schemeFor(interactionSource.collectVisualState(false, focusFirst = true))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ProvideTextStyle(textStyle) {
-            TextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = (32 + (minLines - 1) * 20).dp),
-                singleLine = singleLine, maxLines = maxLines, header = label, placeholder = placeholder,
-                leadingIcon = leadingIcon, trailing = trailingIcon?.let { { it() } }, isClearable = false,
-                colors = if (isError) TextFieldDefaults.defaultTextFieldColors(
-                    default = TextFieldColor(
-                        fillColor = FluentTheme.colors.control.default,
-                        contentColor = FluentTheme.colors.text.text.primary,
-                        placeholderColor = FluentTheme.colors.text.text.secondary,
-                        bottomLineFillColor = FluentTheme.colors.system.critical,
-                        borderBrush = SolidColor(FluentTheme.colors.system.critical),
-                        cursorBrush = SolidColor(FluentTheme.colors.text.text.primary)
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = singleLine,
+                minLines = if (singleLine) 1 else minLines,
+                maxLines = if (singleLine) 1 else maxLines,
+                textStyle = textStyle.copy(color = color.contentColor),
+                cursorBrush = color.cursorBrush,
+                interactionSource = interactionSource,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                decorationBox = { innerTextField ->
+                    TextFieldDefaults.DecorationBox(
+                        value = value,
+                        interactionSource = interactionSource,
+                        enabled = true,
+                        color = color,
+                        shape = FluentTheme.shapes.control,
+                        header = label,
+                        placeholder = placeholder?.takeIf { singleLine }?.let { hint ->
+                            { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart) { hint() } }
+                        },
+                        leadingIcon = leadingIcon,
+                        trailing = trailingIcon?.let { { it() } },
+                        innerTextField = {
+                            Box {
+                                innerTextField()
+                                if (!singleLine && value.isEmpty()) {
+                                    ProvideTextStyle(textStyle.copy(color = color.placeholderColor)) {
+                                        placeholder?.invoke()
+                                    }
+                                }
+                            }
+                        }
                     )
-                ) else TextFieldDefaults.defaultTextFieldColors(),
-                keyboardOptions = keyboardOptions, keyboardActions = keyboardActions)
+                },
+            )
         }
         androidx.compose.runtime.CompositionLocalProvider(io.github.composefluent.LocalContentColor provides
             if (isError) FluentTheme.colors.system.critical else FluentTheme.colors.text.text.secondary) {
-            supportingText?.invoke()
+            ProvideTextStyle(FluentTheme.typography.caption.copy(
+                color = if (isError) FluentTheme.colors.system.critical else FluentTheme.colors.text.text.secondary
+            )) { supportingText?.invoke() }
         }
     }
 }
@@ -248,6 +358,26 @@ fun OutlinedTextField(
 fun OutlinedTextField(value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier, singleLine: Boolean = false, placeholder: (@Composable () -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions()) {
-    TextField(value, onValueChange, modifier, singleLine = singleLine, placeholder = placeholder,
+    TextField(value, onValueChange, modifier, singleLine = singleLine, placeholder = placeholder?.let { hint ->
+            { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { hint() } }
+        },
         keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, isClearable = false)
+}
+
+@Composable
+private fun errorTextFieldColors(): TextFieldColorScheme {
+    val error = TextFieldColor(
+        fillColor = FluentTheme.colors.control.default,
+        contentColor = FluentTheme.colors.text.text.primary,
+        placeholderColor = FluentTheme.colors.text.text.secondary,
+        bottomLineFillColor = FluentTheme.colors.system.critical,
+        borderBrush = SolidColor(FluentTheme.colors.system.critical),
+        cursorBrush = SolidColor(FluentTheme.colors.text.text.primary)
+    )
+    return TextFieldDefaults.defaultTextFieldColors(
+        default = error,
+        hovered = error.copy(fillColor = FluentTheme.colors.control.secondary),
+        focused = error.copy(fillColor = FluentTheme.colors.control.inputActive),
+        pressed = error.copy(fillColor = FluentTheme.colors.control.inputActive)
+    )
 }

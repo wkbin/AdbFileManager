@@ -15,7 +15,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +50,7 @@ fun ScrcpyDialog(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
                 .width(420.dp)
                 .wrapContentHeight(),
@@ -73,7 +72,7 @@ fun ScrcpyDialog(
                         Icons.Regular.Cast,
                         contentDescription = null,
                         tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Column {
                         Text(
@@ -235,7 +234,7 @@ private fun ErrorPhaseContent(
         // 错误详情
         Surface(
             color = FluentTheme.colors.system.criticalBackground.copy(alpha = 0.4f),
-            shape = RoundedCornerShape(8.dp)
+            shape = FluentTheme.shapes.overlay
         ) {
             Text(
                 text = errorMessage,

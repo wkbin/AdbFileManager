@@ -1,5 +1,9 @@
 package view.components
 
+import androidx.compose.foundation.layout.heightIn
+
+import androidx.compose.foundation.layout.widthIn
+
 import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.getValue
@@ -85,10 +89,10 @@ fun ImagePreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.85f)
-                .fillMaxHeight(0.88f),
+                .padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth()
+                .heightIn(max = 760.dp).fillMaxHeight(0.9f),
             shape = FluentTheme.shapes.overlay,
 
             color = FluentTheme.colors.background.solid.tertiary
@@ -133,7 +137,7 @@ fun ImagePreviewDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        IconButton(onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) }) {
+                        IconButton(onClick = { scale = (scale - 0.25f).coerceAtLeast(0.5f) }, enabled = imageBitmap != null && !isLoading && scale > 0.5f) {
                             Icon(Icons.Regular.ZoomOut, contentDescription = "缩小")
                         }
                         Text(
@@ -141,13 +145,13 @@ fun ImagePreviewDialog(
                             style = FluentTheme.typography.caption,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                        IconButton(onClick = { scale = (scale + 0.25f).coerceAtMost(4f) }) {
+                        IconButton(onClick = { scale = (scale + 0.25f).coerceAtMost(4f) }, enabled = imageBitmap != null && !isLoading && scale < 4f) {
                             Icon(Icons.Regular.ZoomIn, contentDescription = "放大")
                         }
                         IconButton(onClick = {
                             scale = 1f
                             offset = Offset.Zero
-                        }) {
+                        }, enabled = imageBitmap != null && !isLoading) {
                             Icon(Icons.Regular.ArrowMaximize, contentDescription = "重置")
                         }
                     }
@@ -198,7 +202,7 @@ fun ImagePreviewDialog(
                             Text(
                                 text = "无法加载图片预览",
                                 style = FluentTheme.typography.body,
-                                color = Color.Gray
+                                color = FluentTheme.colors.text.text.secondary
                             )
                         }
                     }
@@ -217,6 +221,7 @@ fun ImagePreviewDialog(
                     }
                     Spacer(Modifier.width(12.dp))
                     Button(
+                        enabled = imageBitmap != null && !isLoading,
                         onClick = {
                             val chooser = JFileChooser().apply {
                                 dialogTitle = "导出图片"

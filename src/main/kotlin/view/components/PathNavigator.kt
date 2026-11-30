@@ -174,7 +174,7 @@ fun PathNavigator(
         }
 
         Dialog(onDismissRequest = { showPathInputDialog = false }) {
-            Surface(
+            DialogSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),

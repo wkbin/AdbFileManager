@@ -20,7 +20,6 @@ import view.fluent.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,10 +54,10 @@ fun DeviceInfoDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.82f)
-                .fillMaxHeight(0.88f),
+                .padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth()
+                .heightIn(max = 760.dp).fillMaxHeight(0.9f),
             shape = FluentTheme.shapes.overlay,
 
             color = FluentTheme.colors.background.solid.tertiary
@@ -77,7 +76,7 @@ fun DeviceInfoDialog(
                         Icons.Regular.Phone,
                         contentDescription = null,
                         tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -107,7 +106,7 @@ fun DeviceInfoDialog(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default.copy(alpha = 0.5f))
+                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                 Spacer(Modifier.height(14.dp))
 
                 if (isLoading && deviceInfo == null) {
@@ -119,11 +118,9 @@ fun DeviceInfoDialog(
                         }
                     }
                 } else if (deviceInfo != null) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(scrollState),
+                    ScrollableColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    scrollState = scrollState,
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         // 1. Basic Device Specs Card
@@ -139,14 +136,14 @@ fun DeviceInfoDialog(
                                     Text("系统与硬件规格", style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.weight(1f))
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = FluentTheme.shapes.control,
                                         color = if (deviceInfo.isRooted) FluentTheme.colors.system.successBackground else FluentTheme.colors.subtleFill.secondary
                                     ) {
                                         Text(
                                             text = if (deviceInfo.isRooted) "已 Root" else "未 Root (标准)",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (deviceInfo.isRooted) Color.White else FluentTheme.colors.text.text.secondary,
+                                            color = if (deviceInfo.isRooted) FluentTheme.colors.system.success else FluentTheme.colors.text.text.secondary,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
@@ -305,7 +302,7 @@ private fun BatteryCard(battery: BatteryInfo) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { (battery.percentage / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(FluentTheme.shapes.control),
                     color = when {
                         battery.percentage > 50 -> FluentTheme.colors.system.success
                         battery.percentage > 20 -> FluentTheme.colors.system.caution
@@ -353,7 +350,7 @@ private fun StorageCard(storage: StorageInfo) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { storage.usedPercent },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(FluentTheme.shapes.control),
                 color = if (storage.usedPercent > 0.9f) FluentTheme.colors.system.critical else FluentTheme.colors.text.accent.primary
             )
 

@@ -17,7 +17,6 @@ import view.fluent.*
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -72,9 +71,9 @@ fun CreateDirectoryDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.6f)
+                .widthIn(max = 480.dp).fillMaxWidth()
                 .wrapContentHeight()
                 .padding(16.dp),
             shape = FluentTheme.shapes.overlay,
@@ -328,7 +327,7 @@ fun AboutDialog(
     Dialog(
         onDismissRequest = onDismiss
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
@@ -483,159 +482,49 @@ fun AboutDialog(
  * 更新提示对话框
  */
 @Composable
-fun UpdateDialog(
-    updateInfo: UpdateInfo,
-    onDismiss: () -> Unit
-) {
+fun UpdateDialog(updateInfo: UpdateInfo, onDismiss: () -> Unit) {
     var neverShowUpdates by remember { mutableStateOf(false) }
     val strings by StringsManager.strings.collectAsState()
-    Dialog(
-        onDismissRequest = onDismiss
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = FluentTheme.shapes.overlay,
-            color = FluentTheme.colors.background.solid.tertiary
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(24.dp)
-                    .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // 更新图标
-                Icon(
-                    imageVector = Icons.Regular.ArrowSync,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    tint = FluentTheme.colors.text.accent.primary
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 标题
-                Text(
-                    text = strings.appNewVersion,
-                    style = FluentTheme.typography.title,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 版本信息
-                Text(
-                    text = strings.appNewVersionDetail(updateInfo.version),
-                    style = FluentTheme.typography.body,
-                    color = FluentTheme.colors.text.text.secondary
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // 更新说明
-                Text(
-                    text = strings.appUpdateContent,
-                    style = FluentTheme.typography.bodyStrong,
-                    color = FluentTheme.colors.text.accent.primary
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 更新说明内容
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, false)
-                        .heightIn(max = 200.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    color = FluentTheme.colors.subtleFill.secondary
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Regular.ArrowSync, null, tint = FluentTheme.colors.text.accent.primary) },
+        title = { Text(strings.appNewVersion, style = FluentTheme.typography.subtitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(strings.appNewVersionDetail(updateInfo.version), color = FluentTheme.colors.text.text.secondary)
+                Text(strings.appUpdateContent, style = FluentTheme.typography.bodyStrong)
+                Card(Modifier.fillMaxWidth()) {
+                    ScrollableColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
                         Text(
-                            text = updateInfo.releaseNotes,
+                            updateInfo.releaseNotes,
                             style = FluentTheme.typography.body,
-                            color = FluentTheme.colors.text.text.secondary
+                            modifier = Modifier.fillMaxWidth().padding(16.dp)
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 永不提示选项
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = neverShowUpdates,
-                        onCheckedChange = { neverShowUpdates = it }
-                    )
-                    Text(
-                        text = strings.appDontPromptAgain,
-                        style = FluentTheme.typography.body,
-                        color = FluentTheme.colors.text.text.secondary
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 按钮区域
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                ) {
-                    // 稍后再说按钮
-                    TextButton(
-                        onClick = {
-                            // 如果选择了永不提示，保存配置
-                            if (neverShowUpdates) {
-                                VersionChecker.saveUpdateConfig(neverShowUpdates = true)
-                            } else {
-                                // 否则只忽略当前版本
-                                VersionChecker.saveUpdateConfig(ignoredVersion = updateInfo.version)
-                            }
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = FluentTheme.colors.text.text.secondary
-                        )
-                    ) {
-                        Text(strings.appLater)
-                    }
-
-                    // 立即更新按钮
-                    Button(
-                        onClick = {
-                            try {
-                                Desktop.getDesktop().browse(URI(updateInfo.downloadUrl))
-                                // 如果选择了永不提示，保存配置
-                                if (neverShowUpdates) {
-                                    VersionChecker.saveUpdateConfig(neverShowUpdates = true)
-                                }
-                            } catch (e: Exception) {
-                                // 处理打开链接失败的情况
-                            }
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FluentTheme.colors.text.accent.primary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Regular.ArrowDownload,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.appUpdateNow)
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Checkbox(neverShowUpdates, { neverShowUpdates = it })
+                    Text(strings.appDontPromptAgain, style = FluentTheme.typography.body)
                 }
             }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                if (neverShowUpdates) VersionChecker.saveUpdateConfig(neverShowUpdates = true)
+                else VersionChecker.saveUpdateConfig(ignoredVersion = updateInfo.version)
+                onDismiss()
+            }) { Text(strings.appLater) }
+        },
+        confirmButton = {
+            Button(onClick = {
+                runCatching { Desktop.getDesktop().browse(URI(updateInfo.downloadUrl)) }
+                if (neverShowUpdates) VersionChecker.saveUpdateConfig(neverShowUpdates = true)
+                onDismiss()
+            }) {
+                Icon(Icons.Regular.ArrowDownload, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(strings.appUpdateNow)
+            }
         }
-    }
+    )
 }

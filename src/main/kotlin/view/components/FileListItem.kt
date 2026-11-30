@@ -14,13 +14,21 @@ import io.github.composefluent.icons.regular.LockClosed
 import io.github.composefluent.icons.regular.MoreVertical
 import io.github.composefluent.icons.regular.Play
 import io.github.composefluent.icons.regular.ReOrderDotsVertical
+import io.github.composefluent.icons.regular.Document
+import io.github.composefluent.icons.regular.DocumentText
+import io.github.composefluent.icons.regular.DocumentPdf
+import io.github.composefluent.icons.regular.Code
+import io.github.composefluent.icons.regular.Folder
+import io.github.composefluent.icons.regular.FolderZip
+import io.github.composefluent.icons.regular.Image as ImageIcon
+import io.github.composefluent.icons.regular.Video
+import io.github.composefluent.icons.regular.Apps
 
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,7 +44,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import model.FileItem
 import model.StringsManager
-import org.jetbrains.compose.resources.painterResource
 
 /**
  * 判断文件是否可编辑
@@ -128,13 +134,24 @@ fun FileListItem(
     }
 
     val border = if (isHighlighted && !isSelected) {
-        androidx.compose.foundation.BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary)
+        androidx.compose.foundation.BorderStroke(1.dp, FluentTheme.colors.text.accent.primary)
     } else null
 
     val interactionSource = remember { MutableInteractionSource() }
 
     // 判断文件是否可编辑
     val isEditable = allowEdit && !file.isDir && isEditableFile(file.fileName)
+    val fileIcon = when {
+        file.isDir -> Icons.Regular.Folder
+        isImageFile(file.fileName) -> Icons.Regular.ImageIcon
+        file.fileName.endsWith(".pdf", ignoreCase = true) -> Icons.Regular.DocumentPdf
+        file.fileName.endsWith(".apk", ignoreCase = true) -> Icons.Regular.Apps
+        file.fileName.substringAfterLast('.', "").lowercase() in setOf("zip", "rar", "7z", "tar", "gz") -> Icons.Regular.FolderZip
+        file.fileName.substringAfterLast('.', "").lowercase() in setOf("mp4", "mkv", "avi", "webm", "mov") -> Icons.Regular.Video
+        file.fileName.substringAfterLast('.', "").lowercase() in setOf("kt", "java", "js", "ts", "py", "json", "xml", "html", "css", "sh") -> Icons.Regular.Code
+        isEditable -> Icons.Regular.DocumentText
+        else -> Icons.Regular.Document
+    }
 
     // 主卡片
     Card(
@@ -182,13 +199,14 @@ fun FileListItem(
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(FluentTheme.shapes.overlay)
                     .padding(4.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
+                Icon(
                     modifier = Modifier.fillMaxSize(),
-                    painter = painterResource(file.icon),
+                    imageVector = fileIcon,
+                    tint = if (file.isDir) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary,
                     contentDescription = null,
                 )
             }
@@ -202,7 +220,7 @@ fun FileListItem(
                 // 文件名，如果是链接，显示链接信息
                 Text(
                     text = file.link?.let { "${file.fileName} → $it" } ?: file.fileName,
-                    style = FluentTheme.typography.bodyStrong,
+                    style = FluentTheme.typography.body,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = if (file.link != null) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.primary
@@ -212,13 +230,14 @@ fun FileListItem(
 
                 // 文件信息（大小和日期）
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // 文件类型标签
                     if (file.isDir) {
                         Surface(
                             modifier = Modifier.padding(end = 8.dp),
-                            shape = RoundedCornerShape(4.dp),
+                            shape = FluentTheme.shapes.control,
                             color = FluentTheme.colors.text.accent.primary.copy(alpha = 0.1f)
                         ) {
                             Text(
@@ -231,7 +250,7 @@ fun FileListItem(
                     } else if (file.link != null) {
                         Surface(
                             modifier = Modifier.padding(end = 8.dp),
-                            shape = RoundedCornerShape(4.dp),
+                            shape = FluentTheme.shapes.control,
                             color = FluentTheme.colors.text.accent.secondary.copy(alpha = 0.1f)
                         ) {
                             Text(
@@ -246,7 +265,7 @@ fun FileListItem(
                     // 权限标签
                     if (!compact) Surface(
                         modifier = Modifier.padding(end = 8.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = FluentTheme.shapes.control,
                         color = FluentTheme.colors.text.accent.primary.copy(alpha = 0.1f)
                     ) {
                         Text(
@@ -260,7 +279,8 @@ fun FileListItem(
                     // 文件大小
                     Text(
                         text = file.size,
-                        style = FluentTheme.typography.body,
+                        maxLines = 1,
+                        style = FluentTheme.typography.caption,
                         color = FluentTheme.colors.text.text.secondary,
                         modifier = Modifier.alpha(0.8f)
                     )
@@ -277,9 +297,11 @@ fun FileListItem(
                     // 修改日期
                     Text(
                         text = file.date,
-                        style = FluentTheme.typography.body,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = FluentTheme.typography.caption,
                         color = FluentTheme.colors.text.text.secondary,
-                        modifier = Modifier.alpha(0.8f)
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }

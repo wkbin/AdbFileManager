@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -29,16 +31,16 @@ import model.StringsManager
 @Composable
 fun ErrorView(errorMessage: String){
     val strings by StringsManager.strings.collectAsState()
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         Column(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(Alignment.Center).widthIn(max = 560.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = Icons.Regular.ErrorCircle,
                 contentDescription = null,
-                modifier = Modifier.size(80.dp),
-                tint = FluentTheme.colors.system.critical.copy(alpha = 0.8f)
+                modifier = Modifier.size(64.dp),
+                tint = FluentTheme.colors.system.critical
             )
             Spacer(Modifier.height(16.dp))
             Text(
@@ -50,7 +52,7 @@ fun ErrorView(errorMessage: String){
             Text(
                 text = errorMessage,
                 style = FluentTheme.typography.body,
-                color = FluentTheme.colors.text.text.secondary.copy(alpha = 0.7f),
+                color = FluentTheme.colors.text.text.secondary,
                 textAlign = TextAlign.Center
             )
         }

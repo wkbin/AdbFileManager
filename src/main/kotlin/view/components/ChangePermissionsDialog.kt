@@ -79,7 +79,7 @@ fun ChangePermissionsDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = strings.editorTitleWithName(file.fileName),
+                text = strings.changePermissions,
                 style = FluentTheme.typography.subtitle
             )
         },
@@ -88,13 +88,14 @@ fun ChangePermissionsDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                Text(file.fileName, style = FluentTheme.typography.body, color = FluentTheme.colors.text.text.secondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(strings.permissionCurrent(file.permissions))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Checkbox(
                             checked = useOctal,
                             onCheckedChange = { 
@@ -195,15 +196,15 @@ private fun PermissionRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(checked = read, onCheckedChange = onReadChange)
                 Text(readLabel)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(checked = write, onCheckedChange = onWriteChange)
                 Text(writeLabel)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(checked = execute, onCheckedChange = onExecuteChange)
                 Text(executeLabel)
             }

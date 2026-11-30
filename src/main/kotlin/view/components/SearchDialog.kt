@@ -14,7 +14,6 @@ import view.fluent.*
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -98,10 +97,10 @@ fun SearchDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.85f)
-                .fillMaxHeight(0.85f),
+                .padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth()
+                .heightIn(max = 760.dp).fillMaxHeight(0.9f),
             shape = FluentTheme.shapes.overlay
         ) {
             Column(
@@ -177,7 +176,7 @@ fun SearchDialog(
                                 viewModel.dispatch(FileManagerIntent.SearchRecursive(searchQuery))
                             }
                         },
-                        label = { Text("递归深搜 🔍") }
+                        label = { Text("递归深搜") }
                     )
 
                     Spacer(Modifier.width(8.dp))
@@ -267,7 +266,7 @@ fun SearchDialog(
                                 )
                             }
                         } else {
-                            LazyColumn(
+                            ScrollableList(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)
@@ -345,7 +344,7 @@ fun SearchDialog(
                                 )
                             }
                         } else {
-                            LazyColumn(
+                            ScrollableList(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)

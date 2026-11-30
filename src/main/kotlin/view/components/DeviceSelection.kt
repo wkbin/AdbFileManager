@@ -1,6 +1,7 @@
 package view.components
 
 import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.PlugDisconnected
 import io.github.composefluent.icons.regular.UsbPlug
 import io.github.composefluent.icons.regular.Wifi1
 
@@ -9,7 +10,6 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,9 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import model.StringsManager
-import org.jetbrains.compose.resources.painterResource
-import top.wkbin.filemanager.generated.resources.Res
-import top.wkbin.filemanager.generated.resources.ic_adb_disconnect
 
 /**
  * 设备连接向导
@@ -46,31 +43,18 @@ fun DeviceConnectionWizard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // 使用动画图标
-            val infiniteTransition = rememberInfiniteTransition(label = "disconnectAnimation")
-            val iconAlpha by infiniteTransition.animateFloat(
-                initialValue = 0.5f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1500),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "iconAlphaAnimation"
-            )
-
             Icon(
-                painter = painterResource(Res.drawable.ic_adb_disconnect),
+                imageVector = Icons.Regular.PlugDisconnected,
                 contentDescription = null,
-                modifier = Modifier.size(150.dp),
-                tint = FluentTheme.colors.text.accent.primary.copy(alpha = iconAlpha)
+                modifier = Modifier.size(64.dp),
+                tint = FluentTheme.colors.text.accent.primary
             )
-
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
 
             // 标题和描述
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = FluentTheme.colors.system.criticalBackground.copy(alpha = 0.8f)
+                    containerColor = FluentTheme.colors.background.card.default
                 ),
                 shape = FluentTheme.shapes.overlay,
                 modifier = Modifier
@@ -83,8 +67,8 @@ fun DeviceConnectionWizard(
                 ) {
                     Text(
                         text = strings.deviceNotConnected,
-                        style = FluentTheme.typography.title,
-                        color = FluentTheme.colors.system.critical,
+                        style = FluentTheme.typography.subtitle,
+                        color = FluentTheme.colors.text.text.primary,
                         textAlign = TextAlign.Center
                     )
 
@@ -93,7 +77,7 @@ fun DeviceConnectionWizard(
                     Text(
                         text = strings.deviceSelectMethod,
                         style = FluentTheme.typography.body,
-                        color = FluentTheme.colors.system.critical.copy(alpha = 0.8f),
+                        color = FluentTheme.colors.text.text.secondary,
                         textAlign = TextAlign.Center
                     )
 
@@ -102,15 +86,12 @@ fun DeviceConnectionWizard(
                     // 连接方式按钮
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // USB连接按钮
-                        Button(
+                        OutlinedButton(
                             onClick = { showWizard = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FluentTheme.colors.system.critical
-                            ),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.UsbPlug,
@@ -124,10 +105,7 @@ fun DeviceConnectionWizard(
                         // 无线连接按钮
                         Button(
                             onClick = { showWirelessDialog = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = FluentTheme.colors.system.critical
-                            ),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Wifi1,
@@ -204,6 +182,7 @@ fun DeviceConnectionWizard(
                         OutlinedTextField(
                             value = ipAddress,
                             onValueChange = { ipAddress = it },
+                            singleLine = true,
                             label = { Text(strings.deviceWirelessGuideIP) },
                             modifier = Modifier.weight(1f)
                         )
@@ -211,8 +190,9 @@ fun DeviceConnectionWizard(
                         OutlinedTextField(
                             value = port,
                             onValueChange = { port = it },
+                            singleLine = true,
                             label = { Text(if (model.AppSettings.useKadbWireless) strings.deviceWirelessAutoPort else strings.deviceWirelessGuidePort) },
-                            modifier = Modifier.wrapContentWidth()
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
@@ -222,6 +202,7 @@ fun DeviceConnectionWizard(
                         OutlinedTextField(
                             value = pairingPort,
                             onValueChange = { pairingPort = it },
+                            singleLine = true,
                             label = { Text(strings.deviceWirelessGuidePairPort) },
                             modifier = Modifier.weight(1f)
                         )
@@ -229,8 +210,9 @@ fun DeviceConnectionWizard(
                         OutlinedTextField(
                             value = pairingCode,
                             onValueChange = { pairingCode = it },
+                            singleLine = true,
                             label = { Text(strings.deviceWirelessGuidePairCode) },
-                            modifier = Modifier.wrapContentWidth()
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

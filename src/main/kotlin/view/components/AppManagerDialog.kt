@@ -20,7 +20,6 @@ import view.fluent.*
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,8 +68,8 @@ fun AppManagerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.76f).fillMaxHeight(0.85f),
+        DialogSurface(
+            modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth().heightIn(max = 760.dp).fillMaxHeight(0.9f),
             shape = FluentTheme.shapes.overlay
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
@@ -82,7 +81,7 @@ fun AppManagerDialog(
                         Icons.Regular.Apps,
                         contentDescription = null,
                         tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -125,7 +124,7 @@ fun AppManagerDialog(
                         )
                     }
 
-                    else -> LazyColumn(modifier = Modifier.weight(1f)) {
+                    else -> ScrollableList(modifier = Modifier.weight(1f)) {
                         items(filteredApps, key = { it.packageName }) { app ->
                             AppRow(
                                 app = app,

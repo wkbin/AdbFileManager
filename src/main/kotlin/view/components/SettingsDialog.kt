@@ -83,10 +83,10 @@ fun SettingsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        DialogSurface(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .fillMaxHeight(0.85f),
+                .padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth()
+                .heightIn(max = 760.dp).fillMaxHeight(0.9f),
             shape = FluentTheme.shapes.overlay,
 
             color = FluentTheme.colors.background.solid.tertiary
@@ -105,7 +105,7 @@ fun SettingsDialog(
                         Icons.Regular.Settings,
                         contentDescription = null,
                         tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -120,15 +120,13 @@ fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default.copy(alpha = 0.5f))
+                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                 Spacer(Modifier.height(16.dp))
 
                 // Scrollable Content
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState)
+                ScrollableColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    scrollState = scrollState
                 ) {
                     // ── ADB Configuration ──────────────────────────────────
                     Text(
@@ -304,7 +302,7 @@ fun SettingsDialog(
                     }
 
                     Spacer(Modifier.height(24.dp))
-                    HorizontalDivider(color = FluentTheme.colors.stroke.divider.default.copy(alpha = 0.5f))
+                    HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                     Spacer(Modifier.height(16.dp))
 
                     // ── General Preferences ────────────────────────────────
@@ -373,7 +371,7 @@ fun SettingsDialog(
                     }
 
                     Spacer(Modifier.height(24.dp))
-                    HorizontalDivider(color = FluentTheme.colors.stroke.divider.default.copy(alpha = 0.5f))
+                    HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                     Spacer(Modifier.height(16.dp))
 
                     Text(
@@ -513,7 +511,7 @@ fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default.copy(alpha = 0.5f))
+                HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                 Spacer(Modifier.height(16.dp))
 
                 // Footer Buttons

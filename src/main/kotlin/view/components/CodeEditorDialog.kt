@@ -13,6 +13,8 @@ import io.github.composefluent.icons.regular.Search
 import io.github.composefluent.icons.regular.TextGrammarWand
 
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.component.ScrollbarContainer
+import io.github.composefluent.component.rememberScrollbarAdapter
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
@@ -22,6 +24,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,7 +34,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -197,65 +199,69 @@ fun CodeEditorDialog(
 
                 Surface(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = FluentTheme.shapes.overlay,
                     color = FluentTheme.colors.background.solid.tertiary
                 ) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier.width(58.dp).fillMaxHeight()
-                                .background(FluentTheme.colors.subtleFill.secondary)
-                        ) {
-                            Text(
-                                text = (1..lineCount).joinToString("\n"),
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 10.dp)
-                                    .verticalScroll(verticalScroll),
-                                color = FluentTheme.colors.text.text.secondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                lineHeight = lineHeight,
-                                maxLines = lineCount,
-                                overflow = TextOverflow.Visible
-                            )
-                        }
-                        BasicTextField(
-                            value = value,
-                            onValueChange = ::commit,
-                            modifier = Modifier.fillMaxSize().padding(10.dp)
-                                .verticalScroll(verticalScroll)
-                                .horizontalScroll(horizontalScroll)
-                                .onPreviewKeyEvent { event ->
-                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    when {
-                                        event.isCtrlPressed && event.key == Key.S -> {
-                                            if (hasChanges) onSave(value.text)
-                                            true
-                                        }
-                                        event.isCtrlPressed && event.key == Key.Z -> { undo(); true }
-                                        event.isCtrlPressed && event.key == Key.Y -> { redo(); true }
-                                        event.isCtrlPressed && event.key == Key.F -> { showFind = true; true }
-                                        event.key == Key.Tab -> {
-                                            val selection = value.selection
-                                            val next = value.text.replaceRange(selection.min, selection.max, "    ")
-                                            commit(TextFieldValue(next, androidx.compose.ui.text.TextRange(selection.min + 4)))
-                                            true
-                                        }
-                                        else -> false
+                    ScrollbarContainer(adapter = rememberScrollbarAdapter(verticalScroll)) {
+                        ScrollbarContainer(adapter = rememberScrollbarAdapter(horizontalScroll), isVertical = false) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier.width(58.dp).fillMaxHeight()
+                                        .background(FluentTheme.colors.subtleFill.secondary)
+                                ) {
+                                    Text(
+                                        text = (1..lineCount).joinToString("\n"),
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 10.dp)
+                                            .verticalScroll(verticalScroll),
+                                        color = FluentTheme.colors.text.text.secondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 13.sp,
+                                        lineHeight = lineHeight,
+                                        maxLines = lineCount,
+                                        overflow = TextOverflow.Visible
+                                    )
+                                }
+                                BasicTextField(
+                                    value = value,
+                                    onValueChange = ::commit,
+                                    modifier = Modifier.fillMaxSize().padding(10.dp)
+                                        .verticalScroll(verticalScroll)
+                                        .horizontalScroll(horizontalScroll)
+                                        .onPreviewKeyEvent { event ->
+                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            when {
+                                                event.isCtrlPressed && event.key == Key.S -> {
+                                                    if (hasChanges) onSave(value.text)
+                                                    true
+                                                }
+                                                event.isCtrlPressed && event.key == Key.Z -> { undo(); true }
+                                                event.isCtrlPressed && event.key == Key.Y -> { redo(); true }
+                                                event.isCtrlPressed && event.key == Key.F -> { showFind = true; true }
+                                                event.key == Key.Tab -> {
+                                                    val selection = value.selection
+                                                    val next = value.text.replaceRange(selection.min, selection.max, "    ")
+                                                    commit(TextFieldValue(next, androidx.compose.ui.text.TextRange(selection.min + 4)))
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                        },
+                                    textStyle = TextStyle(
+                                        color = colors.plain,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 14.sp,
+                                        lineHeight = lineHeight
+                                    ),
+                                    cursorBrush = SolidColor(FluentTheme.colors.text.accent.primary),
+                                    visualTransformation = { input ->
+                                        androidx.compose.ui.text.input.TransformedText(
+                                            highlightedText(input.text, fileName, colors),
+                                            androidx.compose.ui.text.input.OffsetMapping.Identity
+                                        )
                                     }
-                                },
-                            textStyle = TextStyle(
-                                color = colors.plain,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                lineHeight = lineHeight
-                            ),
-                            cursorBrush = SolidColor(FluentTheme.colors.text.accent.primary),
-                            visualTransformation = { input ->
-                                androidx.compose.ui.text.input.TransformedText(
-                                    highlightedText(input.text, fileName, colors),
-                                    androidx.compose.ui.text.input.OffsetMapping.Identity
                                 )
                             }
-                        )
+                        }
                     }
                 }
 
@@ -268,7 +274,9 @@ fun CodeEditorDialog(
                         text = strings.editorPosition(caretLine, caretColumn, lineCount, value.text.length),
                         style = FluentTheme.typography.caption,
                         color = FluentTheme.colors.text.text.secondary,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (hasChanges) Text(strings.editorModified, color = FluentTheme.colors.text.accent.primary)
                     OutlinedButton(onClick = ::requestClose) { Text(strings.fileCancel) }
@@ -319,11 +327,10 @@ private fun EditorToolbar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(fileName, style = FluentTheme.typography.bodyStrong)
+            Column(Modifier.weight(1f)) {
+                Text(fileName, style = FluentTheme.typography.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(language, style = FluentTheme.typography.caption, color = FluentTheme.colors.text.accent.primary)
             }
-            Spacer(Modifier.weight(1f))
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Regular.ArrowUndo, strings.editorUndo) }
             IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.Regular.ArrowRedo, strings.editorRedo) }
             IconButton(onClick = onFind) { Icon(Icons.Regular.Search, strings.editorFind) }
@@ -361,22 +368,25 @@ private fun FindReplaceBar(
     onClose: () -> Unit
 ) {
     val strings by StringsManager.strings.collectAsState()
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedTextField(findText, onFindTextChange, label = { Text(strings.editorFind) }, singleLine = true, modifier = Modifier.width(240.dp))
-        IconButton(onClick = onFindNext, enabled = findText.isNotEmpty()) { Icon(Icons.Regular.Search, strings.editorFindNext) }
-        IconButton(onClick = onToggleReplace) { Icon(Icons.Regular.TextGrammarWand, strings.editorReplace) }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(findText, onFindTextChange, label = { Text(strings.editorFind) }, singleLine = true, modifier = Modifier.width(240.dp))
+            IconButton(onClick = onFindNext, enabled = findText.isNotEmpty()) { Icon(Icons.Regular.Search, strings.editorFindNext) }
+            IconButton(onClick = onToggleReplace) { Icon(Icons.Regular.TextGrammarWand, strings.editorReplace) }
+        }
         if (showReplace) {
-            OutlinedTextField(replaceText, onReplaceTextChange, label = { Text(strings.editorReplaceWith) }, singleLine = true, modifier = Modifier.width(240.dp))
-            TextButton(onClick = onReplace, enabled = findText.isNotEmpty()) { Text(strings.editorReplace) }
-            TextButton(onClick = onReplaceAll, enabled = findText.isNotEmpty()) { Text(strings.editorReplaceAll) }
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(replaceText, onReplaceTextChange, label = { Text(strings.editorReplaceWith) }, singleLine = true, modifier = Modifier.width(240.dp))
+                TextButton(onClick = onReplace, enabled = findText.isNotEmpty()) { Text(strings.editorReplace) }
+                TextButton(onClick = onReplaceAll, enabled = findText.isNotEmpty()) { Text(strings.editorReplaceAll) }
+            }
         }
         if (findText.isNotEmpty() && showNoMatch) Text(strings.editorNoMatch, color = FluentTheme.colors.system.critical)
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onClose) { Icon(Icons.Regular.Dismiss, strings.editorCloseFind) }
+        IconButton(onClick = onClose, modifier = Modifier.align(Alignment.Bottom)) { Icon(Icons.Regular.Dismiss, strings.editorCloseFind) }
     }
 }
 

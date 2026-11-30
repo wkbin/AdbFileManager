@@ -134,8 +134,10 @@ fun TerminalPanel(session: AdbShellSession) {
                 }
             }
 
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).padding(12.dp)
+            HorizontalDivider()
+            ScrollableColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp),
+                scrollState = scrollState
             ) {
                 SelectionContainer {
                     val annotatedOutput = remember(state.output, textColor, darkTheme) {
@@ -151,8 +153,9 @@ fun TerminalPanel(session: AdbShellSession) {
                 }
             }
 
+            HorizontalDivider()
             Row(
-                modifier = Modifier.fillMaxWidth().background(colors.background.solid.base).padding(12.dp),
+                modifier = Modifier.fillMaxWidth().background(colors.background.solid.tertiary).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(

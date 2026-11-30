@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 /**
  * 工具栏按钮
  */
+@OptIn(io.github.composefluent.ExperimentalFluentApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ToolbarButton(
     modifier: Modifier = Modifier,
@@ -26,20 +27,29 @@ fun ToolbarButton(
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
-    io.github.composefluent.component.SubtleButton(
-        onClick = onClick,
-        modifier = modifier.padding(horizontal = 2.dp),
-        disabled = !enabled,
-        iconOnly = compact
+    io.github.composefluent.component.TooltipBox(
+        tooltip = {
+            DialogSurface {
+                Text(text, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        },
+        enabled = compact
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = if (compact) text else null,
-            tint = if (enabled) tint else FluentTheme.colors.text.text.disabled,
-            modifier = Modifier.size(18.dp)
-        )
-        if (!compact) {
-            Text(text = text, style = FluentTheme.typography.caption)
+        io.github.composefluent.component.SubtleButton(
+            onClick = onClick,
+            modifier = modifier.padding(horizontal = 2.dp),
+            disabled = !enabled,
+            iconOnly = compact
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = if (compact) text else null,
+                tint = if (enabled) tint else FluentTheme.colors.text.text.disabled,
+                modifier = Modifier.size(18.dp)
+            )
+            if (!compact) {
+                Text(text = text, style = FluentTheme.typography.caption)
+            }
         }
     }
 }
