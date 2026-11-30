@@ -73,7 +73,11 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "AdbFileManager"
+            // Keep the existing MSI name so Windows Installer recognizes upgrades.
+            packageName = when {
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "AdbFileManager-win"
+                else -> "AdbFileManager"
+            }
             packageVersion = "3.2.0"
             description = "FileManager For Desktop"
             copyright = "Copyright 2023 Kebin Wang. All rights reserved."
@@ -100,7 +104,6 @@ compose.desktop {
 
             windows {
                 // Windows 特定配置
-                packageName = "AdbFileManager-win"
                 // 不设置 msiPackageVersion，避免重复添加版本号
                 shortcut = true
                 menu = true
