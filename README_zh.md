@@ -2,14 +2,17 @@
 
 *阅读：[English](README.md) | [中文](README_zh.md)*
 
-一款使用 Kotlin 和 Compose Desktop 构建、通过 ADB 浏览和管理 Android 设备的桌面文件管理器。
+一款使用 Kotlin、Compose Desktop 和 Fluent UI 构建、通过 ADB 浏览和管理 Android 设备的桌面文件管理器。
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
 ![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.1.0-orange.svg)
+![Version](https://img.shields.io/badge/version-v3.2.0-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
 
 ## 主要功能
+
+- **Fluent UI**：使用 [Compose Fluent UI](https://github.com/compose-fluent/compose-fluent-ui) 的控件与图标，统一弹窗、输入校验、滚动条、悬浮提示和浅色／深色／跟随系统主题。
+- **可选 Kadb 无线后端**：支持 Android 无线调试配对、直接无线文件传输与 Shell 命令，以及通过 mDNS 发现连接端口；仍可使用原有 ADB 后端。
 
 - **双栏文件管理器**：左侧浏览本地电脑，右侧浏览 Android 设备，并可双向复制文件。
 - **可折叠本地栏**：可折叠为紧凑窄栏，恢复接近旧版的设备单栏体验；应用会记住选择。
@@ -21,7 +24,11 @@
 - **设备工具**：应用列表、APK 备份与卸载、截图、剪贴板、书签、搜索、排序、权限修改、重命名、复制、移动、删除和批量操作。
 - **自适应桌面界面**：窗口尺寸根据屏幕动态计算，支持浅色、深色、跟随系统主题及中英文界面。
 
-## 相比 v2.6.1 的变化
+## 近期更新
+
+**3.2.0** 采用 Compose Fluent UI，统一弹窗尺寸与滚动行为，完善长文件名和多行输入布局，并加入实验性的 Kadb 无线后端。发布 GitHub Release 时，可通过 GitHub Actions 自动打包三个桌面平台。
+
+### v3.1.0 引入的变化
 
 v3.1.0 将原来的设备单栏文件视图升级为双栏工作流，并加入完整的代码编辑器和终端体验。同时修复了 Windows CP936/GBK 环境中，文件名包含空格或非 ASCII 字符时上传失败、远程文件名截断或损坏的问题。
 
@@ -33,7 +40,9 @@ v3.1.0 将原来的设备单栏文件视图升级为双栏工作流，并加入�
 - 已启用 ADB 调试的 Android 设备或模拟器
 - 从源码构建时需要 Java 25
 
-应用已经内置 ADB。Windows 启动时会先用 SHA-256 校验内置与本地运行时；内容一致或 `adb.exe` 正在运行时不会强行覆盖。
+安装包包含 Java 运行时，运行安装后的应用无需另行安装 Java。
+
+应用已经内置 ADB，也可在设置中选择自定义可执行文件或系统 PATH 中的版本。Windows 启动时会先用 SHA-256 校验内置与本地运行时；内容一致或 `adb.exe` 正在运行时不会强行覆盖。
 
 ## 安装
 
@@ -47,24 +56,31 @@ cd AdbFileManager
 ./gradlew run
 ```
 
+Windows PowerShell 中请使用 `.\gradlew.bat` 替代 `./gradlew`。构建前，请将 `JAVA_HOME` 指向 JDK 25 安装目录。
+
 运行测试：
 
 ```bash
 ./gradlew test
 ```
 
-构建当前系统的原生安装包：
+无线真机冒烟测试只有在提供设备与认证环境变量后才会运行，否则自动跳过；普通测试无需连接设备。
+
+构建当前系统的发布安装包：
 
 ```bash
-# Windows
-./gradlew packageMsi
-
-# macOS
-./gradlew packageDmg
-
-# Linux
-./gradlew packageDeb
+./gradlew packageReleaseDistributionForCurrentOS
 ```
+
+原生安装包需要在对应操作系统上构建：
+
+| 平台 | 安装包 | 额外打包工具 |
+| --- | --- | --- |
+| Windows x64 | `.msi` | WiX Toolset 3.x，`candle.exe` 和 `light.exe` 需加入 PATH |
+| macOS x64 | `.dmg` | macOS 打包工具 |
+| Linux x64 | `.deb` | `fakeroot` 与 Debian 打包工具 |
+
+发布安装包输出到 `build/compose/binaries/main-release/`。GitHub Actions 工作流会配置各平台运行器所需的工具。
 
 ## 自动构建与发布
 
@@ -72,7 +88,7 @@ GitHub Actions 会在向 `main` 推送代码及创建 Pull Request 时，运行 
 
 发布前，将 `src/main/kotlin/Constants.kt` 中的 `Constants.VERSION` 与 `build.gradle.kts` 中的 `nativeDistributions.packageVersion` 更新为相同的 `X.Y.Z` 版本。将这些改动与工作流一起提交后，创建并发布标签为 `vX.Y.Z` 或 `X.Y.Z` 的 GitHub Release。三端构建全部通过后，工作流会将 x64 Windows `.msi`、macOS `.dmg` 和 Linux `.deb` 安装包上传到该 Release。
 
-也可以在 Actions 页面手动运行 **Build and release desktop apps**，下载构建产物进行验证。安装包包含 Java 运行时，当前产物为未签名版本。
+也可以在 Actions 页面手动运行 **Build and release desktop apps**，下载构建产物进行验证。安装包包含 Java 运行时，当前产物为未签名版本。仅推送标签不会发布安装包，需要发布 GitHub Release 或手动运行工作流。失败时可下载 `reports-<platform>` 报告；原生打包错误可查看其中的 `build/compose/logs/`。
 
 ## 使用方式
 
@@ -85,6 +101,17 @@ GitHub Actions 会在向 `main` 推送代码及创建 Pull Request 时，运行 
 
 本地栏以导航和传输为核心，因此不会提供删除、重命名和权限修改等破坏性本地操作。
 
+### 无线调试与 Kadb
+
+默认后端调用 ADB 可执行文件。如需尝试直接无线后端，请先在设置中启用 **Kadb 无线后端（实验性）**，再打开 **无线连接**。
+
+1. 在 Android 11 及以上设备中启用无线调试，并确保手机与电脑处于同一网络。
+2. 在手机中打开「使用配对码配对设备」，在应用中填写 IP、配对端口和当前六位配对码。
+3. 填写无线调试主页面显示的连接端口。启用 Kadb 后，也可留空以尝试通过 mDNS 自动发现。
+4. 已与该后端配对的设备可以不填配对端口和配对码。
+
+配对端口与连接端口是两个不同的值。网络不支持自动发现时，请手动填写连接端口。USB 连接、投屏和原生 ADB 命令仍需要 ADB 可执行文件。
+
 ## Windows 使用提示
 
 - 不要直接导出到 `C:\Users` 等受保护目录。请先进入自己的用户目录、下载、桌面或其他可写目录。
@@ -94,8 +121,8 @@ GitHub Actions 会在向 `main` 推送代码及创建 Pull Request 时，运行 
 ## 技术栈
 
 - Kotlin、Kotlin Coroutines 和 Flow
-- Jetpack Compose for Desktop / Material 3
-- Android Debug Bridge（ADB）
+- Compose Desktop、[Compose Fluent UI](https://github.com/compose-fluent/compose-fluent-ui) 与 Fluent 图标
+- Android Debug Bridge（ADB），可选 [Kadb](https://github.com/flyfishxu/Kadb) 无线传输后端
 - Koin 依赖注入
 - Mozilla Universal Charset Detector
 

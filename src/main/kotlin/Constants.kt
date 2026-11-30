@@ -1,5 +1,5 @@
 
 object Constants {
-    const val VERSION: String = "3.1.2"
+    const val VERSION: String = "3.2.0"
     const val GITHUB_URL = "https://github.com/wkbin/AdbFileManager"
 }
