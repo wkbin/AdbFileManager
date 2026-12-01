@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import io.github.composefluent.icons.regular.CheckboxChecked
 import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.ChevronLeft
 import io.github.composefluent.icons.regular.ChevronRight
+import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Desktop
 import io.github.composefluent.icons.regular.Dismiss
 import io.github.composefluent.icons.regular.FolderAdd
@@ -57,6 +59,7 @@ import io.github.composefluent.icons.regular.Search
 import io.github.composefluent.icons.regular.SelectAllOff
 import io.github.composefluent.icons.regular.Storage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import model.AppSettings
 import model.FileItem
@@ -66,9 +69,13 @@ import model.StringsManager
 import model.isLikelyWritableLocalDirectory
 import model.listLocalDirectoryItems
 import utils.ApkInspector
+import utils.LocalTrashUtils
+import utils.SqliteReader
 import view.components.dnd.adbDndTarget
 import model.RemoteFileTransfer
 import view.components.dnd.localFileDndSource
+import view.fluent.AlertDialog
+import view.fluent.Button
 import view.fluent.CircularProgressIndicator
 import view.fluent.DropdownMenu
 import view.fluent.DropdownMenuItem
@@ -76,6 +83,7 @@ import view.fluent.IconButton
 import view.fluent.OutlinedTextField
 import view.fluent.ScrollableList
 import view.fluent.Surface
+import view.fluent.TextButton
 import java.awt.Desktop
 import java.io.File
 
@@ -108,10 +116,13 @@ fun LocalFilePane(
     var selected by remember(directory) { mutableStateOf(emptySet<String>()) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var pendingRenameFile by remember { mutableStateOf<File?>(null) }
+    var pendingDeleteFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var previewSqliteFile by remember { mutableStateOf<File?>(null) }
     var localFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     val paneFocusRequester = remember { FocusRequester() }
     val searchFocusRequester = remember { FocusRequester() }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(settingsVersion) {
         sortType = AppSettings.defaultSortType
@@ -174,6 +185,10 @@ fun LocalFilePane(
                     }
                     keyEvent.key == Key.Backspace || (keyEvent.isAltPressed && keyEvent.key == Key.DirectionLeft) -> {
                         directory.parentFile?.let(::navigate)
+                        true
+                    }
+                    keyEvent.key == Key.Delete && selectionMode && selected.isNotEmpty() -> {
+                        pendingDeleteFiles = selected.mapNotNull(itemsByPath::get)
                         true
                     }
                     keyEvent.key == Key.Escape -> {
@@ -360,6 +375,13 @@ fun LocalFilePane(
                         enabled = selected.isNotEmpty(),
                         onClick = { onCopyToRemote(selected.mapNotNull(itemsByPath::get)) }
                     )
+                    ToolbarButton(
+                        icon = Icons.Regular.Delete,
+                        text = if (LocalTrashUtils.supportsMoveToTrash()) strings.localDeleteToTrash else strings.fileDelete,
+                        compact = true,
+                        enabled = selected.isNotEmpty() && directoryWritable,
+                        onClick = { pendingDeleteFiles = selected.mapNotNull(itemsByPath::get) }
+                    )
                 } else {
                     ToolbarButton(
                         icon = Icons.Regular.FolderAdd,
@@ -459,6 +481,7 @@ fun LocalFilePane(
                                 allowEdit = false,
                                 allowAdministrativeActions = true,
                                 allowPermissionsAndDelete = false,
+                                allowDelete = directoryWritable,
                                 allowDownload = false,
                                 allowMove = false,
                                 showDragHandle = true,
@@ -475,12 +498,20 @@ fun LocalFilePane(
                                         navigate(file)
                                     } else if (isLocalApk) {
                                         onInstallLocalApk(file)
+                                    } else if (SqliteReader.isSqliteFile(file.name)) {
+                                        previewSqliteFile = file
                                     }
                                 },
                                 onEditFile = {},
-                                onDeleteFile = {},
+                                onDeleteFile = { pendingDeleteFiles = listOf(file) },
                                 onDownloadFile = {},
                                 onChangePermissions = {},
+                                onPreviewSqlite = if (!file.isDirectory && SqliteReader.isSqliteFile(file.name)) {
+                                    { previewSqliteFile = file }
+                                } else null,
+                                onOpenWithSystem = if (!file.isDirectory && Desktop.isDesktopSupported()) {
+                                    { runCatching { Desktop.getDesktop().open(file) } }
+                                } else null,
                                 onRenameFile = { pendingRenameFile = file },
                                 onInstallApk = { onInstallLocalApk(file) },
                                 onCopyFile = { onCopyToRemote(listOf(file)) },
@@ -518,6 +549,57 @@ fun LocalFilePane(
                     refreshToken++
                 }
             }
+        )
+    }
+
+    if (pendingDeleteFiles.isNotEmpty()) {
+        val targets = pendingDeleteFiles
+        val toTrash = remember(targets) { LocalTrashUtils.supportsMoveToTrash() }
+        val message = if (targets.size == 1) {
+            val name = targets.single().name
+            if (toTrash) strings.localDeleteTrashConfirm(name) else strings.localDeletePermanentConfirm(name)
+        } else {
+            strings.localDeleteBatchConfirm(targets.size, toTrash)
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFiles = emptyList() },
+            title = { Text(strings.localDeleteTitle) },
+            text = { Text(message) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteFiles = emptyList()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            targets.forEach { file ->
+                                runCatching { LocalTrashUtils.deleteSafely(file) }
+                            }
+                            withContext(Dispatchers.Main) {
+                                selected = selected - targets.map { it.absolutePath }.toSet()
+                                if (selectionMode && selected.isEmpty()) selectionMode = false
+                                refreshToken++
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (toTrash) strings.localDeleteToTrash else strings.localDeletePermanently)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteFiles = emptyList() }) {
+                    Text(strings.fileCancel)
+                }
+            }
+        )
+    }
+
+    previewSqliteFile?.let { db ->
+        SqlitePreviewDialog(
+            visible = true,
+            dbName = db.name,
+            dbFile = db,
+            isLoading = false,
+            error = null,
+            onDismiss = { previewSqliteFile = null }
         )
     }
 }

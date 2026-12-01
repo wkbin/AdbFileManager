@@ -596,7 +596,7 @@ private fun chooseApkBatchDirectory(): String? {
     } else null
 }
 
-private fun chooseLocalApkFile(): File? {
+internal fun chooseLocalApkFile(): File? {
     val chooser = JFileChooser().apply {
         dialogTitle = StringsManager.strings.value.apkSelectTitle
         fileSelectionMode = JFileChooser.FILES_ONLY

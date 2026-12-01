@@ -415,6 +415,81 @@ class AdbFileOperationsTest {
         }
     }
 
+    @Test
+    fun `pushDirectoryWithProgress falls back to tar gz when unzip is missing and tar exists`() = runBlocking {
+        val root = createTempDirectory("afm-dir-tar-test").toFile()
+        try {
+            for (i in 1..25) {
+                File(root, "file-$i.txt").writeText("data-$i")
+            }
+            val adb = RecordingAdb().apply {
+                shellResponse = { args ->
+                    if (args == listOf("command", "-v", "tar")) listOf("/system/bin/tar") else emptyList()
+                }
+            }
+            val operations = AdbFileOperations(
+                adb = adb,
+                currentDeviceProvider = { device },
+                windowsPushWorkaroundEnabled = false
+            )
+            operations.pushDirectoryWithProgress(root, "sdcard/tar-dest") { _, _, _, _, _ -> }
+
+            assertEquals(1, adb.pushes.size)
+            assertTrue(adb.pushes.single().remotePath.endsWith(".tar.gz"))
+            assertTrue(adb.shellCalls.any { it.args.any { arg -> arg.contains("tar -xzf") } })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `elevated write operations wrap su and run-as cleanly`() = runBlocking {
+        val adb = RecordingAdb()
+        val operations = AdbFileOperations(
+            adb = adb,
+            currentDeviceProvider = { device },
+            windowsPushWorkaroundEnabled = false
+        )
+
+        operations.createFile("data/data/com.demo", "flag.txt", "1", model.RemoteAccessMode.ROOT_SU)
+        operations.copyFile("/data/a", "/data/b", model.RemoteAccessMode.ROOT_SU)
+        operations.moveFile("/data/a", "/data/c", model.RemoteAccessMode.RUN_AS, "com.demo")
+        operations.changePermissions("data/data/com.demo", "flag.txt", "600", model.RemoteAccessMode.RUN_AS, "com.demo")
+
+        assertEquals(1, adb.pushes.size)
+        assertTrue(adb.shellCalls.any { it.args[0] == "su" && it.args[2].contains("cp -f --") && it.args[2].contains("flag.txt") })
+        assertTrue(adb.shellCalls.any { it.args[0] == "su" && it.args[2].contains("cp -r --") && it.args[2].contains("/data/a") && it.args[2].contains("/data/b") })
+        assertTrue(adb.shellCalls.any { it.args[0] == "run-as" && it.args[1] == "'com.demo'" && it.args[4].contains("mv --") && it.args[4].contains("/data/c") })
+        assertTrue(adb.shellCalls.any { it.args[0] == "run-as" && it.args[1] == "'com.demo'" && it.args[4].contains("chmod") && it.args[4].contains("/data/data/com.demo/flag.txt") })
+    }
+
+    @Test
+    fun `pushTransfer creates nested parent directories before staging`() = runBlocking {
+        val tempFile = createTempDirectory("afm-push-nested").toFile().resolve("item.txt").apply { writeText("ok") }
+        try {
+            val adb = RecordingAdb().apply {
+                shellResponse = { args ->
+                    if (args.any { it.contains("echo committed") }) listOf("committed") else emptyList()
+                }
+            }
+            val operations = AdbFileOperations(
+                adb = adb,
+                currentDeviceProvider = { device },
+                windowsPushWorkaroundEnabled = false
+            )
+            operations.pushTransfer(
+                source = tempFile,
+                destination = "/sdcard/sync/new_sub/item.txt",
+                onConflict = { model.TransferConflictAction.REPLACE },
+                onProgress = AdbTransferProgress { }
+            )
+
+            assertTrue(adb.shellCalls.any { it.args.any { arg -> arg.contains("mkdir -p --") && arg.contains("/sdcard/sync/new_sub") } })
+        } finally {
+            tempFile.parentFile.deleteRecursively()
+        }
+    }
+
     private data class PushCall(val localPath: String, val remotePath: String, val content: String)
     private data class ShellCall(val args: List<String>, val throwOnError: Boolean)
 

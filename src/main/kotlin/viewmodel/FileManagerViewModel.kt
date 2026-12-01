@@ -435,6 +435,15 @@ class FileManagerViewModel(
                 }
             }
             FileManagerIntent.RetryScrcpy -> startScreenMirror()
+            is FileManagerIntent.PreviewSqlite -> previewSqlite(intent.fileName)
+            FileManagerIntent.DismissSqlitePreview -> dismissSqlitePreview()
+            FileManagerIntent.ToggleGridViewMode -> _state.update {
+                val next = !it.gridViewMode
+                AppSettings.gridViewMode = next
+                it.copy(gridViewMode = next)
+            }
+            FileManagerIntent.ShowFolderSync -> _state.update { it.copy(showFolderSyncDialog = true) }
+            FileManagerIntent.DismissFolderSync -> _state.update { it.copy(showFolderSyncDialog = false) }
         }
     }
 
@@ -462,10 +471,11 @@ class FileManagerViewModel(
     suspend fun clearLogcat() = adbDevicePoller.clearLogcat()
 
     private fun changePermissions(fileName: String, permissions: String) {
+        val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, showChangePermissionsDialog = false) }
         deviceScope.launch(Dispatchers.IO) {
             try {
-                adbDevicePoller.changePermissions(directoryPath, fileName, permissions)
+                adbDevicePoller.changePermissions(directoryPath, fileName, permissions, stateSnap.accessMode, stateSnap.runAsPackage)
                 // 添加延迟，确保权限修改生效
                 kotlinx.coroutines.delay(500)
                 loadFiles()
@@ -705,6 +715,7 @@ class FileManagerViewModel(
         device: AdbDevice?,
         direction: TransferDirection,
         batch: FileTransferBatch,
+        defaultConflictAction: TransferConflictAction? = null,
         onUpdated: suspend () -> Unit = {}
     ) {
         val remaining = batch.remaining
@@ -719,7 +730,7 @@ class FileManagerViewModel(
             totalItems = remaining.size,
             device = device,
             routes = remaining.map { it.route },
-            retryPayload = { enqueueFileBatch(device, direction, batch, onUpdated) }
+            retryPayload = { enqueueFileBatch(device, direction, batch, defaultConflictAction, onUpdated) }
         ) { taskId ->
             val sizes = remaining.map { item ->
                 try {
@@ -735,7 +746,13 @@ class FileManagerViewModel(
             transferQueue.updateProgress(taskId, 0L, totalBytes = measuredTotal)
             val failures = try {
                 batch.run(
-                    ask = { askTransferConflict(it.copy(deviceId = device?.deviceId)) },
+                    ask = { conflict ->
+                        if (defaultConflictAction != null) {
+                            TransferConflictDecision(defaultConflictAction, applyToRemaining = true)
+                        } else {
+                            askTransferConflict(conflict.copy(deviceId = device?.deviceId))
+                        }
+                    },
                     progress = { index, item, percent ->
                         transferQueue.updateProgress(
                             taskId,
@@ -814,12 +831,13 @@ class FileManagerViewModel(
 
     private fun enqueueRemoteExports(
         files: List<Pair<RemoteFileTransfer, File>>,
-        deleteRemoteAfterExport: Boolean = false
+        deleteRemoteAfterExport: Boolean = false,
+        defaultConflictAction: TransferConflictAction? = null
     ) {
         if (files.isEmpty()) return
         val source = files.first().first
         val items = files.map { (remote, target) -> remoteExportItem(remote, target, deleteRemoteAfterExport) }
-        enqueueFileBatch(source.device, TransferDirection.DOWNLOAD, FileTransferBatch(items)) {
+        enqueueFileBatch(source.device, TransferDirection.DOWNLOAD, FileTransferBatch(items), defaultConflictAction) {
             _effect.emit(FileManagerEffect.LocalFilesChanged)
             if (deleteRemoteAfterExport) refreshTransferredDirectory(source.device, source.path.substringBeforeLast('/').ifEmpty { "/" })
         }
@@ -1095,7 +1113,8 @@ class FileManagerViewModel(
     }
 
     private fun saveFile(newContent: String) {
-        val currentFileName = _state.value.fileName ?: return
+        val stateSnap = _state.value
+        val currentFileName = stateSnap.fileName ?: return
         _state.update { it.copy(operationInProgress = true) }
         deviceScope.launch(Dispatchers.IO) {
             try {
@@ -1104,7 +1123,12 @@ class FileManagerViewModel(
                     val originalEncoding = _state.value.fileEncoding
                     val encoded = encodeTextLosslessly(newContent, originalEncoding)
                     tempFile.writeBytes(encoded.bytes)
-                    adbDevicePoller.push(tempFile.absolutePath, "${directoryPath}/${currentFileName}")
+                    adbDevicePoller.push(
+                        tempFile.absolutePath,
+                        "${directoryPath}/${currentFileName}",
+                        stateSnap.accessMode,
+                        stateSnap.runAsPackage
+                    )
                     _state.update {
                         it.copy(fileContent = newContent, fileEncoding = encoded.encoding)
                     }
@@ -1143,10 +1167,11 @@ class FileManagerViewModel(
     }
 
     private fun createFile(fileName: String, content: String) {
+        val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, showCreateFileDialog = false) }
         deviceScope.launch(Dispatchers.IO) {
             try {
-                adbDevicePoller.createFile(directoryPath, fileName, content)
+                adbDevicePoller.createFile(directoryPath, fileName, content, stateSnap.accessMode, stateSnap.runAsPackage)
                 _state.update { it.copy(highlightedFileName = fileName) }
                 loadFiles()
                 _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.fileCreatedSuccess))
@@ -1196,10 +1221,11 @@ class FileManagerViewModel(
     }
 
     private fun copyFile(fileName: String, destPath: String) {
+        val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, showCopyMoveDialog = false) }
         deviceScope.launch(Dispatchers.IO) {
             try {
-                adbDevicePoller.copyFile("${directoryPath}/$fileName", destPath)
+                adbDevicePoller.copyFile("${directoryPath}/$fileName", destPath, stateSnap.accessMode, stateSnap.runAsPackage)
                 loadFiles()
                 _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.copySuccess))
             } catch (e: Exception) {
@@ -1211,10 +1237,11 @@ class FileManagerViewModel(
     }
 
     private fun moveFile(fileName: String, destPath: String) {
+        val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, showCopyMoveDialog = false) }
         deviceScope.launch(Dispatchers.IO) {
             try {
-                adbDevicePoller.moveFile("${directoryPath}/$fileName", destPath)
+                adbDevicePoller.moveFile("${directoryPath}/$fileName", destPath, stateSnap.accessMode, stateSnap.runAsPackage)
                 loadFiles()
                 _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.moveSuccess))
             } catch (e: Exception) {
@@ -1886,11 +1913,164 @@ class FileManagerViewModel(
         _state.update {
             it.copy(
                 showArchivePreviewDialog = false,
-                archivePreviewName = null,
                 archivePreviewFile = null,
+                archivePreviewName = null,
                 archiveEntries = emptyList(),
                 isArchivePreviewLoading = false
             )
+        }
+    }
+
+    private fun previewSqlite(fileName: String) {
+        val stateSnap = _state.value
+        _state.value.sqlitePreviewFile?.delete()
+        _state.update {
+            it.copy(
+                showSqlitePreviewDialog = true,
+                sqlitePreviewName = fileName,
+                sqlitePreviewFile = null,
+                sqlitePreviewError = null,
+                isSqlitePreviewLoading = true
+            )
+        }
+        deviceScope.launch(Dispatchers.IO) {
+            val tempFile = File.createTempFile("sqlite_", ".db")
+            try {
+                val fullPath = if (directoryPath.isEmpty()) fileName else "$directoryPath/$fileName"
+                adbDevicePoller.pull(fullPath, tempFile.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
+                _state.update {
+                    it.copy(
+                        sqlitePreviewFile = tempFile,
+                        isSqlitePreviewLoading = false
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                tempFile.delete()
+                throw cancelled
+            } catch (e: Exception) {
+                tempFile.delete()
+                _state.update {
+                    it.copy(
+                        isSqlitePreviewLoading = false,
+                        sqlitePreviewError = e.message ?: StringsManager.strings.value.sqliteReadFailed
+                    )
+                }
+            }
+        }
+    }
+
+    private fun dismissSqlitePreview() {
+        _state.value.sqlitePreviewFile?.delete()
+        _state.update {
+            it.copy(
+                showSqlitePreviewDialog = false,
+                sqlitePreviewFile = null,
+                sqlitePreviewName = "",
+                sqlitePreviewError = null,
+                isSqlitePreviewLoading = false
+            )
+        }
+    }
+
+    suspend fun fetchThumbnailFile(file: FileItem): File? {
+        val device = transferDevice() ?: return null
+        if (file.isDir || file.sizeBytes > THUMBNAIL_MAX_BYTES) return null
+        val cacheDir = utils.ThumbnailCacheManager.defaultCacheDir()
+        val ext = file.fileName.substringAfterLast('.', "img").lowercase().ifBlank { "img" }
+        val key = "${device.deviceId}_${directoryPath}_${file.fileName}_${file.sizeBytes}_${file.modifiedEpochSeconds}"
+            .hashCode().toUInt().toString(16)
+        val cached = File(cacheDir, "$key.$ext")
+        if (cached.isFile && cached.length() > 0L) return cached
+
+        return withContext(Dispatchers.IO) {
+            cacheDir.mkdirs()
+            val staging = Files.createTempFile(cacheDir.toPath(), "thumb-", ".$ext").toFile()
+            try {
+                val stateSnap = _state.value
+                val fullPath = if (directoryPath.isEmpty()) file.fileName else "$directoryPath/${file.fileName}"
+                adbDevicePoller.pull(fullPath, staging.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
+                if (staging.isFile && staging.length() > 0L) {
+                    Files.move(
+                        staging.toPath(),
+                        cached.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                    utils.ThumbnailCacheManager.pruneIfNeeded(cacheDir)
+                    cached
+                } else null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } finally {
+                staging.delete()
+            }
+        }
+    }
+
+    suspend fun scanRemoteSyncEntries(): List<model.SyncFileEntry> {
+        val stateSnap = _state.value
+        return adbDevicePoller.listFilesForSync(
+            directoryPath = directoryPath,
+            accessMode = stateSnap.accessMode,
+            runAsPackage = stateSnap.runAsPackage
+        )
+    }
+
+    fun executeFolderSync(localDir: File, diffItems: List<model.FolderSyncDiffItem>) {
+        if (diffItems.isEmpty()) return
+        val device = transferDevice() ?: return
+        val directory = currentDirectoryPath
+        val operations = adbDevicePoller.filesFor(device)
+        val stateSnap = _state.value
+
+        val uploads = diffItems.filter { it.action == model.FolderSyncAction.UPLOAD }
+        if (uploads.isNotEmpty()) {
+            val uploadItems = uploads.mapNotNull { entry ->
+                val source = File(localDir, entry.relativePath).absoluteFile
+                if (!source.isFile) return@mapNotNull null
+                val target = "${directory.trimEnd('/')}/${entry.relativePath}"
+                FileTransferItem(
+                    TransferRoute(source.absolutePath, target),
+                    entry.relativePath,
+                    source.length()
+                ) { onConflict, progress ->
+                    operations.pushTransfer(source, target, onConflict, AdbTransferProgress(progress)) != null
+                }
+            }
+            if (uploadItems.isNotEmpty()) {
+                enqueueFileBatch(
+                    device = device,
+                    direction = TransferDirection.UPLOAD,
+                    batch = FileTransferBatch(uploadItems),
+                    defaultConflictAction = TransferConflictAction.REPLACE
+                ) {
+                    refreshTransferredDirectory(device, directory)
+                }
+            }
+        }
+
+        val downloads = diffItems.filter { it.action == model.FolderSyncAction.DOWNLOAD }
+        if (downloads.isNotEmpty()) {
+            val downloadPairs = downloads.map { entry ->
+                val remotePath = "${directory.trimEnd('/')}/${entry.relativePath}"
+                val transfer = RemoteFileTransfer(
+                    device = device,
+                    path = remotePath,
+                    fileName = File(entry.relativePath).name,
+                    isDirectory = false,
+                    sizeBytes = entry.remoteEntry?.size ?: 0L,
+                    accessMode = stateSnap.accessMode,
+                    runAsPackage = stateSnap.runAsPackage
+                )
+                val localTarget = File(localDir, entry.relativePath).absoluteFile.apply { parentFile?.mkdirs() }
+                transfer to localTarget
+            }
+            enqueueRemoteExports(downloadPairs, defaultConflictAction = TransferConflictAction.REPLACE)
+        }
+
+        deviceScope.launch {
+            _effect.emit(FileManagerEffect.ShowSuccessTips(strings.folderSyncQueued(diffItems.size)))
         }
     }
 
@@ -2083,5 +2263,6 @@ class FileManagerViewModel(
     companion object {
         private const val LARGE_EDITOR_THRESHOLD_BYTES = 2L * 1024L * 1024L
         private const val TRUNCATED_PREVIEW_BYTES = 512 * 1024
+        private const val THUMBNAIL_MAX_BYTES = 8L * 1024L * 1024L
     }
 }

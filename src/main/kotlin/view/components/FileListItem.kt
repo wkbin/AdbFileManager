@@ -21,6 +21,7 @@ import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Folder
 import io.github.composefluent.icons.regular.FolderZip
 import io.github.composefluent.icons.regular.Image as ImageIcon
+import io.github.composefluent.icons.regular.Storage
 import io.github.composefluent.icons.regular.Video
 import io.github.composefluent.icons.regular.Apps
 
@@ -53,12 +54,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import model.FileItem
 import model.StringsManager
+import utils.SqliteReader
 
 /**
  * 判断文件是否可编辑
@@ -93,6 +96,90 @@ fun isImageFile(fileName: String): Boolean {
  * 文件列表项组件
  */
 @Composable
+fun FileItemContextMenu(
+    file: FileItem,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onInstallApk: () -> Unit = {},
+    onInspectApk: (() -> Unit)? = null,
+    onPreviewImage: () -> Unit = {},
+    onPreviewArchive: (() -> Unit)? = null,
+    onPreviewSqlite: (() -> Unit)? = null,
+    onOpenWithSystem: (() -> Unit)? = null,
+    onRenameFile: () -> Unit = {},
+    onCopyWithinDevice: (() -> Unit)? = null,
+    onMoveWithinDevice: (() -> Unit)? = null,
+    onChangePermissions: () -> Unit = {},
+    onPrepareExternalDrag: (() -> Unit)? = null,
+    onDownloadFile: () -> Unit = {},
+    onDeleteFile: () -> Unit = {},
+    allowPermissionsAndDelete: Boolean = true,
+    allowDelete: Boolean = allowPermissionsAndDelete,
+    allowDownload: Boolean = true
+) {
+    val strings by StringsManager.strings.collectAsState()
+    val isApk = !file.isDir && file.fileName.endsWith(".apk", ignoreCase = true)
+    val isArchive = !file.isDir && file.fileName.substringAfterLast('.', "").lowercase() in setOf("zip", "apk", "jar")
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        if (isApk) DropdownMenuItem(
+            text = { Text(strings.fileInstallApk) },
+            onClick = { onDismiss(); onInstallApk() }
+        )
+        if (isApk && onInspectApk != null) DropdownMenuItem(
+            text = { Text(strings.apkInspectTitle) },
+            onClick = { onDismiss(); onInspectApk() }
+        )
+        if (isImageFile(file.fileName)) DropdownMenuItem(
+            text = { Text(strings.commonPreviewImage) },
+            onClick = { onDismiss(); onPreviewImage() }
+        )
+        if (isArchive && onPreviewArchive != null) DropdownMenuItem(
+            text = { Text(strings.commonPreviewArchive) },
+            onClick = { onDismiss(); onPreviewArchive() }
+        )
+        if (!file.isDir && SqliteReader.isSqliteFile(file.fileName) && onPreviewSqlite != null) DropdownMenuItem(
+            text = { Text(strings.commonPreviewSqlite) },
+            onClick = { onDismiss(); onPreviewSqlite() }
+        )
+        if (!file.isDir && onOpenWithSystem != null) DropdownMenuItem(
+            text = { Text(strings.commonOpenWithSystem) },
+            onClick = { onDismiss(); onOpenWithSystem() }
+        )
+        DropdownMenuItem(
+            text = { Text(strings.fileRename) },
+            onClick = { onDismiss(); onRenameFile() }
+        )
+        if (onCopyWithinDevice != null) DropdownMenuItem(
+            text = { Text(strings.fileCopyTo) },
+            onClick = { onDismiss(); onCopyWithinDevice() }
+        )
+        if (onMoveWithinDevice != null) DropdownMenuItem(
+            text = { Text(strings.fileMoveTo) },
+            onClick = { onDismiss(); onMoveWithinDevice() }
+        )
+        if (allowPermissionsAndDelete) DropdownMenuItem(
+            text = { Text(strings.changePermissions) },
+            onClick = { onDismiss(); onChangePermissions() }
+        )
+        if (onPrepareExternalDrag != null) DropdownMenuItem(
+            text = { Text(strings.prepareExternalDrag) },
+            onClick = { onDismiss(); onPrepareExternalDrag() }
+        )
+        if (allowDownload) DropdownMenuItem(
+            text = { Text(strings.fileDownload) },
+            onClick = { onDismiss(); onDownloadFile() }
+        )
+        if (allowDelete) DropdownMenuItem(
+            text = { Text(strings.fileDelete) },
+            onClick = { onDismiss(); onDeleteFile() }
+        )
+    }
+}
+
+@Composable
 fun FileListItem(
     file: FileItem,
     onFileClick: () -> Unit,
@@ -106,6 +193,7 @@ fun FileListItem(
     onMoveFile: () -> Unit = {},
     onPreviewImage: () -> Unit = {},
     onPreviewArchive: (() -> Unit)? = null,
+    onPreviewSqlite: (() -> Unit)? = null,
     onOpenWithSystem: (() -> Unit)? = null,
     onInspectApk: (() -> Unit)? = null,
     onPrepareExternalDrag: (() -> Unit)? = null,
@@ -119,6 +207,7 @@ fun FileListItem(
     allowEdit: Boolean = true,
     allowAdministrativeActions: Boolean = true,
     allowPermissionsAndDelete: Boolean = true,
+    allowDelete: Boolean = allowPermissionsAndDelete,
     allowDownload: Boolean = true,
     allowMove: Boolean = true,
     copyEnabled: Boolean = true,
@@ -156,6 +245,7 @@ fun FileListItem(
         file.fileName.endsWith(".apk", ignoreCase = true) -> Icons.Regular.Apps
         file.fileName.substringAfterLast('.', "").lowercase() in setOf("zip", "rar", "7z", "tar", "gz") -> Icons.Regular.FolderZip
         file.fileName.substringAfterLast('.', "").lowercase() in setOf("mp4", "mkv", "avi", "webm", "mov") -> Icons.Regular.Video
+        SqliteReader.isSqliteFile(file.fileName) -> Icons.Regular.Storage
         file.fileName.substringAfterLast('.', "").lowercase() in setOf("kt", "java", "js", "ts", "py", "json", "xml", "html", "css", "sh") -> Icons.Regular.Code
         isEditable -> Icons.Regular.DocumentText
         else -> Icons.Regular.Document
@@ -165,13 +255,19 @@ fun FileListItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
+            .pointerInput(selectionMode, allowAdministrativeActions) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Enter -> isHovered = true
                             PointerEventType.Exit -> isHovered = false
+                            PointerEventType.Press -> {
+                                if (!selectionMode && allowAdministrativeActions && event.buttons.isSecondaryPressed) {
+                                    event.changes.forEach { it.consume() }
+                                    showMoreMenu = true
+                                }
+                            }
                         }
                     }
                 }
@@ -404,67 +500,37 @@ fun FileListItem(
                     )
                 }
 
-                if (!selectionMode && compact && allowAdministrativeActions) Box {
-                    IconButton(onClick = { showMoreMenu = true }, enabled = isHovered) {
-                        Icon(
-                            imageVector = Icons.Regular.MoreVertical,
-                            contentDescription = strings.commonMoreActions,
-                            tint = FluentTheme.colors.text.text.secondary
-                        )
+                if (!selectionMode && allowAdministrativeActions) Box {
+                    if (compact) {
+                        IconButton(onClick = { showMoreMenu = true }, enabled = isHovered) {
+                            Icon(
+                                imageVector = Icons.Regular.MoreVertical,
+                                contentDescription = strings.commonMoreActions,
+                                tint = FluentTheme.colors.text.text.secondary
+                            )
+                        }
                     }
-                    DropdownMenu(
+                    FileItemContextMenu(
+                        file = file,
                         expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false }
-                    ) {
-                        if (isApk) DropdownMenuItem(
-                            text = { Text(strings.fileInstallApk) },
-                            onClick = { showMoreMenu = false; onInstallApk() }
-                        )
-                        if (isApk && onInspectApk != null) DropdownMenuItem(
-                            text = { Text(strings.apkInspectTitle) },
-                            onClick = { showMoreMenu = false; onInspectApk() }
-                        )
-                        if (isImageFile(file.fileName)) DropdownMenuItem(
-                            text = { Text(strings.commonPreviewImage) },
-                            onClick = { showMoreMenu = false; onPreviewImage() }
-                        )
-                        if (isArchive && onPreviewArchive != null) DropdownMenuItem(
-                            text = { Text(strings.commonPreviewArchive) },
-                            onClick = { showMoreMenu = false; onPreviewArchive() }
-                        )
-                        if (!file.isDir && onOpenWithSystem != null) DropdownMenuItem(
-                            text = { Text(strings.commonOpenWithSystem) },
-                            onClick = { showMoreMenu = false; onOpenWithSystem() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(strings.fileRename) },
-                            onClick = { showMoreMenu = false; onRenameFile() }
-                        )
-                        if (onCopyWithinDevice != null) DropdownMenuItem(
-                            text = { Text(strings.fileCopyTo) },
-                            onClick = { showMoreMenu = false; onCopyWithinDevice() }
-                        )
-                        if (onMoveWithinDevice != null) DropdownMenuItem(
-                            text = { Text(strings.fileMoveTo) },
-                            onClick = { showMoreMenu = false; onMoveWithinDevice() }
-                        )
-                        if (allowPermissionsAndDelete) DropdownMenuItem(
-                            text = { Text(strings.changePermissions) },
-                            onClick = { showMoreMenu = false; onChangePermissions() }
-                        )
-                        if (onPrepareExternalDrag != null) DropdownMenuItem(
-                            text = { Text(strings.prepareExternalDrag) },
-                            onClick = { showMoreMenu = false; onPrepareExternalDrag() }
-                        )
-                        if (allowDownload) DropdownMenuItem(
-                            text = { Text(strings.fileDownload) },
-                            onClick = { showMoreMenu = false; onDownloadFile() }
-                        )
-                        if (allowPermissionsAndDelete) DropdownMenuItem(
-                            text = { Text(strings.fileDelete) },
-                            onClick = { showMoreMenu = false; onDeleteFile() }
-                        )
-                    }
+                        onDismiss = { showMoreMenu = false },
+                        onInstallApk = onInstallApk,
+                        onInspectApk = onInspectApk,
+                        onPreviewImage = onPreviewImage,
+                        onPreviewArchive = onPreviewArchive,
+                        onPreviewSqlite = onPreviewSqlite,
+                        onOpenWithSystem = onOpenWithSystem,
+                        onRenameFile = onRenameFile,
+                        onCopyWithinDevice = onCopyWithinDevice,
+                        onMoveWithinDevice = onMoveWithinDevice,
+                        onChangePermissions = onChangePermissions,
+                        onPrepareExternalDrag = onPrepareExternalDrag,
+                        onDownloadFile = onDownloadFile,
+                        onDeleteFile = onDeleteFile,
+                        allowPermissionsAndDelete = allowPermissionsAndDelete,
+                        allowDelete = allowDelete,
+                        allowDownload = allowDownload
+                    )
                 }
 
                 // 移动按钮

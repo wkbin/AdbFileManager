@@ -21,16 +21,20 @@ import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.ClipboardPaste
 import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Delete
+import io.github.composefluent.icons.regular.Document
 import io.github.composefluent.icons.regular.DocumentAdd
+import io.github.composefluent.icons.regular.Folder
 import io.github.composefluent.icons.regular.FolderAdd
 import io.github.composefluent.icons.regular.FolderArrowRight
 import io.github.composefluent.icons.regular.FolderOpen
+import io.github.composefluent.icons.regular.Image as ImageIcon
 import io.github.composefluent.icons.regular.Info
 import io.github.composefluent.icons.regular.LockClosed
 import io.github.composefluent.icons.regular.Record
 import io.github.composefluent.icons.regular.Search
 import io.github.composefluent.icons.regular.SelectAllOff
 import io.github.composefluent.icons.regular.Stop
+import io.github.composefluent.icons.regular.Storage
 
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Text
@@ -38,8 +42,13 @@ import io.github.composefluent.component.Icon
 import view.fluent.*
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -80,8 +89,29 @@ import view.components.EmptyView
 import view.components.ErrorView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import org.jetbrains.skia.Image as SkiaImage
+import utils.SqliteReader
+import view.components.FolderSyncDialog
+import view.components.SqlitePreviewDialog
 import view.components.FileListItem
 import view.components.LoadingView
 import view.components.LogcatDialog
@@ -104,6 +134,7 @@ import view.components.ImagePreviewDialog
 import view.components.AppManagerDialog
 import view.components.DeviceInfoDialog
 import view.components.ClipboardDialog
+import view.components.FileItemContextMenu
 import view.components.ScrcpyDialog
 import view.components.CodeEditorDialog
 import view.components.LocalFilePane
@@ -122,55 +153,94 @@ fun FileManagerScreen(
     var localPaneCollapsed by remember {
         mutableStateOf(FileManagerLayoutPreferences.isLocalPaneCollapsed())
     }
+    var paneRatio by remember { mutableStateOf(AppSettings.localPaneRatio) }
     val strings by StringsManager.strings.collectAsState()
     LaunchedEffect(settingsVersion) {
         if (settingsVersion > 0) {
             remoteViewModel.reloadPreferences()
+            paneRatio = AppSettings.localPaneRatio
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-        val localPaneModifier = if (localPaneCollapsed) {
-            Modifier.width(48.dp).fillMaxHeight()
-        } else {
-            Modifier.weight(1f).fillMaxSize()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+        val dividerWidthDp = 10.dp
+        val totalWidthPx = with(LocalDensity.current) { (maxWidth - dividerWidthDp).coerceAtLeast(1.dp).toPx() }
+        Row(modifier = Modifier.fillMaxSize()) {
+            val localPaneModifier = if (localPaneCollapsed) {
+                Modifier.width(48.dp).fillMaxHeight()
+            } else {
+                Modifier.weight(paneRatio).fillMaxHeight()
+            }
+            LocalFilePane(
+                isActive = activePane == FilePaneSide.LEFT,
+                onActivate = { activePane = FilePaneSide.LEFT },
+                onPathChanged = { localDirectory = it },
+                onCopyToRemote = { files ->
+                    remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
+                },
+                onDropFromRemote = remoteViewModel::dropRemoteFile,
+                onDropLocalFiles = remoteViewModel::copyDroppedLocalFiles,
+                refreshVersion = localRefreshVersion,
+                collapsed = localPaneCollapsed,
+                onCollapsedChange = { collapsed ->
+                    localPaneCollapsed = collapsed
+                    FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
+                },
+                settingsVersion = settingsVersion,
+                onInstallLocalApk = { apkFile ->
+                    remoteViewModel.dispatch(FileManagerIntent.InspectLocalApk(apkFile))
+                },
+                modifier = localPaneModifier
+            )
+            if (localPaneCollapsed) {
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+                    thickness = 1.dp,
+                    color = FluentTheme.colors.stroke.divider.default
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(dividerWidthDp)
+                        .fillMaxHeight()
+                        .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)))
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    paneRatio = 0.5f
+                                    AppSettings.localPaneRatio = 0.5f
+                                }
+                            )
+                        }
+                        .draggable(
+                            orientation = Orientation.Horizontal,
+                            state = rememberDraggableState { deltaPx ->
+                                paneRatio = (paneRatio + deltaPx / totalWidthPx).coerceIn(0.25f, 0.75f)
+                            },
+                            onDragStopped = {
+                                AppSettings.localPaneRatio = paneRatio
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+                        thickness = 1.dp,
+                        color = FluentTheme.colors.stroke.divider.default
+                    )
+                }
+            }
+            FileManagerPane(
+                viewModel = remoteViewModel,
+                paneTitle = strings.panelRight,
+                localDirectory = localDirectory,
+                isActive = activePane == FilePaneSide.RIGHT,
+                onActivate = { activePane = FilePaneSide.RIGHT },
+                onLocalFilesChanged = { localRefreshVersion++ },
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier.weight(if (localPaneCollapsed) 1f else 1f - paneRatio).fillMaxHeight()
+            )
         }
-        LocalFilePane(
-            isActive = activePane == FilePaneSide.LEFT,
-            onActivate = { activePane = FilePaneSide.LEFT },
-            onPathChanged = { localDirectory = it },
-            onCopyToRemote = { files ->
-                remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
-            },
-            onDropFromRemote = remoteViewModel::dropRemoteFile,
-            onDropLocalFiles = remoteViewModel::copyDroppedLocalFiles,
-            refreshVersion = localRefreshVersion,
-            collapsed = localPaneCollapsed,
-            onCollapsedChange = { collapsed ->
-                localPaneCollapsed = collapsed
-                FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
-            },
-            settingsVersion = settingsVersion,
-            onInstallLocalApk = { apkFile ->
-                remoteViewModel.dispatch(FileManagerIntent.InspectLocalApk(apkFile))
-            },
-            modifier = localPaneModifier
-        )
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
-            thickness = 1.dp,
-            color = FluentTheme.colors.stroke.divider.default
-        )
-        FileManagerPane(
-            viewModel = remoteViewModel,
-            paneTitle = strings.panelRight,
-            localDirectory = localDirectory,
-            isActive = activePane == FilePaneSide.RIGHT,
-            onActivate = { activePane = FilePaneSide.RIGHT },
-            onLocalFilesChanged = { localRefreshVersion++ },
-            onOpenSettings = onOpenSettings,
-            modifier = Modifier.weight(1f).fillMaxSize()
-        )
     }
 }
 
@@ -285,6 +355,22 @@ private fun FileManagerPane(
                         color = if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary
                     )
                     Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { viewModel.dispatch(FileManagerIntent.ToggleGridViewMode) }) {
+                        Icon(Icons.Regular.Apps, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (state.gridViewMode) strings.viewModeList else strings.viewModeGrid,
+                            style = FluentTheme.typography.caption
+                        )
+                    }
+                    TextButton(onClick = { viewModel.dispatch(FileManagerIntent.ShowFolderSync) }) {
+                        Icon(Icons.Regular.ArrowClockwise, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = strings.folderSyncButton,
+                            style = FluentTheme.typography.caption
+                        )
+                    }
                     Box {
                         TextButton(onClick = { showAccessModeMenu = true }) {
                             Icon(Icons.Regular.LockClosed, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -849,6 +935,24 @@ private fun FileManagerPane(
         }
     )
 
+    SqlitePreviewDialog(
+        visible = state.showSqlitePreviewDialog,
+        dbName = state.sqlitePreviewName,
+        dbFile = state.sqlitePreviewFile,
+        isLoading = state.isSqlitePreviewLoading,
+        error = state.sqlitePreviewError,
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissSqlitePreview) }
+    )
+
+    FolderSyncDialog(
+        visible = state.showFolderSyncDialog,
+        localDir = localDirectory,
+        remoteDir = viewModel.currentDirectoryPath,
+        scanRemoteEntries = { viewModel.scanRemoteSyncEntries() },
+        onExecuteSync = { items -> viewModel.executeFolderSync(localDirectory, items) },
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissFolderSync) }
+    )
+
     ScrcpyDialog(
         visible = state.showScrcpyDialog,
         phase = state.scrcpyPhase,
@@ -1334,116 +1438,177 @@ private fun FileListView(
                         viewModel.dispatch(FileManagerIntent.ImportFiles(files))
                     }
             ) {
-                ScrollableList(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(
-                        top = 8.dp,
-                        bottom = 80.dp,
-                        start = 4.dp,
-                        end = 4.dp
-                    )
-                ) {
-                    items(
-                        items = data,
-                        key = { it.fileName }
-                    ) { file ->
-                        FileListItem(
-                            file = file,
-                            selectionMode = state.selectionMode,
-                            compact = true,
-                            copyIcon = Icons.Regular.ArrowLeft,
-                            showDragHandle = true,
-                            dragHandleModifier = Modifier.adbDndSource(
-                                captureSource = { viewModel.captureRemoteFile(file) },
-                                preparedFile = { preparedDragFiles[it] }
-                            ),
-                            copyEnabled = localDirectoryWritable,
-                            moveEnabled = localDirectoryWritable,
-                            isSelected = file.fileName in state.selectedFiles,
-                            isHighlighted = file.fileName == state.highlightedFileName,
-                            onSelectionChange = {
-                                viewModel.dispatch(FileManagerIntent.ToggleFileSelection(file.fileName))
-                            },
-                            onPreviewImage = {
-                                viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
-                            },
-                            onFileClick = {
-                                onActivate()
-                                if (file.isDir) {
-                                    if (file.link != null) {
-                                        viewModel.dispatch(FileManagerIntent.NavigateTo(file.link))
-                                    } else {
-                                        viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
-                                    }
-                                } else {
-                                    if (isImageFile(file.fileName)) {
+                if (state.gridViewMode) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 118.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp, start = 4.dp, end = 4.dp)
+                    ) {
+                        gridItems(items = data, key = { it.fileName }) { file ->
+                            RemoteFileGridTile(
+                                file = file,
+                                currentDirectoryPath = viewModel.currentDirectoryPath,
+                                selectionMode = state.selectionMode,
+                                isSelected = file.fileName in state.selectedFiles,
+                                fetchThumbnail = { viewModel.fetchThumbnailFile(file) },
+                                onClick = {
+                                    onActivate()
+                                    if (state.selectionMode) {
+                                        viewModel.dispatch(FileManagerIntent.ToggleFileSelection(file.fileName))
+                                    } else if (file.isDir) {
+                                        if (file.link != null) {
+                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.link))
+                                        } else {
+                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
+                                        }
+                                    } else if (isImageFile(file.fileName)) {
                                         viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+                                    } else if (SqliteReader.isSqliteFile(file.fileName)) {
+                                        viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
                                     } else if (isEditableFile(file.fileName)) {
                                         viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
                                     }
-                                }
-                            },
-                            onEditFile = {
-                                viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
-                            },
-                            onDeleteFile = {
-                                viewModel.dispatch(FileManagerIntent.RequestDeleteConfirmation(file.fileName))
-                            },
-                            onDownloadFile = {
-                                val exportDir = AppSettings.getExportDirectory()
-                                viewModel.dispatch(
-                                    FileManagerIntent.ExportFile(
-                                        file.fileName,
-                                        File(exportDir, file.fileName).absolutePath
+                                },
+                                onInstallApk = { viewModel.dispatch(FileManagerIntent.InstallApk(file.fileName)) },
+                                onInspectApk = { viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName)) },
+                                onPreviewImage = { viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName)) },
+                                onPreviewArchive = { viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName)) },
+                                onPreviewSqlite = { viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName)) },
+                                onOpenWithSystem = { viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName)) },
+                                onRenameFile = { viewModel.dispatch(FileManagerIntent.RequestRename(file)) },
+                                onCopyWithinDevice = { viewModel.dispatch(FileManagerIntent.RequestCopy(file)) },
+                                onMoveWithinDevice = { viewModel.dispatch(FileManagerIntent.RequestMove(file)) },
+                                onChangePermissions = { viewModel.dispatch(FileManagerIntent.RequestChangePermissions(file)) },
+                                onPrepareExternalDrag = { viewModel.prepareExternalDrag(file) },
+                                onDownloadFile = {
+                                    val exportDir = AppSettings.getExportDirectory()
+                                    viewModel.dispatch(
+                                        FileManagerIntent.ExportFile(file.fileName, File(exportDir, file.fileName).absolutePath)
                                     )
-                                )
-                            },
-                            onPrepareExternalDrag = { viewModel.prepareExternalDrag(file) },
-                            onPreviewArchive = {
-                                viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
-                            },
-                            onOpenWithSystem = {
-                                viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName))
-                            },
-                            onInspectApk = {
-                                viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName))
-                            },
-                            onCopyWithinDevice = {
-                                viewModel.dispatch(FileManagerIntent.RequestCopy(file))
-                            },
-                            onMoveWithinDevice = {
-                                viewModel.dispatch(FileManagerIntent.RequestMove(file))
-                            },
-                            onChangePermissions = {
-                                viewModel.dispatch(FileManagerIntent.RequestChangePermissions(file))
-                            },
-                            onRenameFile = {
-                                viewModel.dispatch(FileManagerIntent.RequestRename(file))
-                            },
-                            onInstallApk = {
-                                viewModel.dispatch(FileManagerIntent.InstallApk(file.fileName))
-                            },
-                            onCopyFile = {
-                                viewModel.dispatch(
-                                    FileManagerIntent.ExportFile(
-                                        file.fileName,
-                                        File(localDirectory, file.fileName).absolutePath
-                                    )
-                                )
-                            },
-                            onMoveFile = {
-                                viewModel.dispatch(
-                                    FileManagerIntent.ExportFile(
-                                        file.fileName,
-                                        File(localDirectory, file.fileName).absolutePath,
-                                        deleteRemoteAfterExport = true
-                                    )
-                                )
-                            }
+                                },
+                                onDeleteFile = { viewModel.dispatch(FileManagerIntent.RequestDeleteConfirmation(file.fileName)) }
+                            )
+                        }
+                    }
+                } else {
+                    ScrollableList(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(
+                            top = 8.dp,
+                            bottom = 80.dp,
+                            start = 4.dp,
+                            end = 4.dp
                         )
+                    ) {
+                        items(
+                            items = data,
+                            key = { it.fileName }
+                        ) { file ->
+                            FileListItem(
+                                file = file,
+                                selectionMode = state.selectionMode,
+                                compact = true,
+                                copyIcon = Icons.Regular.ArrowLeft,
+                                showDragHandle = true,
+                                dragHandleModifier = Modifier.adbDndSource(
+                                    captureSource = { viewModel.captureRemoteFile(file) },
+                                    preparedFile = { preparedDragFiles[it] }
+                                ),
+                                copyEnabled = localDirectoryWritable,
+                                moveEnabled = localDirectoryWritable,
+                                isSelected = file.fileName in state.selectedFiles,
+                                isHighlighted = file.fileName == state.highlightedFileName,
+                                onSelectionChange = {
+                                    viewModel.dispatch(FileManagerIntent.ToggleFileSelection(file.fileName))
+                                },
+                                onPreviewImage = {
+                                    viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+                                },
+                                onFileClick = {
+                                    onActivate()
+                                    if (file.isDir) {
+                                        if (file.link != null) {
+                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.link))
+                                        } else {
+                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
+                                        }
+                                    } else {
+                                        if (isImageFile(file.fileName)) {
+                                            viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+                                        } else if (SqliteReader.isSqliteFile(file.fileName)) {
+                                            viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
+                                        } else if (isEditableFile(file.fileName)) {
+                                            viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
+                                        }
+                                    }
+                                },
+                                onEditFile = {
+                                    viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
+                                },
+                                onDeleteFile = {
+                                    viewModel.dispatch(FileManagerIntent.RequestDeleteConfirmation(file.fileName))
+                                },
+                                onDownloadFile = {
+                                    val exportDir = AppSettings.getExportDirectory()
+                                    viewModel.dispatch(
+                                        FileManagerIntent.ExportFile(
+                                            file.fileName,
+                                            File(exportDir, file.fileName).absolutePath
+                                        )
+                                    )
+                                },
+                                onPrepareExternalDrag = { viewModel.prepareExternalDrag(file) },
+                                onPreviewArchive = {
+                                    viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
+                                },
+                                onPreviewSqlite = {
+                                    viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
+                                },
+                                onOpenWithSystem = {
+                                    viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName))
+                                },
+                                onInspectApk = {
+                                    viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName))
+                                },
+                                onCopyWithinDevice = {
+                                    viewModel.dispatch(FileManagerIntent.RequestCopy(file))
+                                },
+                                onMoveWithinDevice = {
+                                    viewModel.dispatch(FileManagerIntent.RequestMove(file))
+                                },
+                                onChangePermissions = {
+                                    viewModel.dispatch(FileManagerIntent.RequestChangePermissions(file))
+                                },
+                                onRenameFile = {
+                                    viewModel.dispatch(FileManagerIntent.RequestRename(file))
+                                },
+                                onInstallApk = {
+                                    viewModel.dispatch(FileManagerIntent.InstallApk(file.fileName))
+                                },
+                                onCopyFile = {
+                                    viewModel.dispatch(
+                                        FileManagerIntent.ExportFile(
+                                            file.fileName,
+                                            File(localDirectory, file.fileName).absolutePath
+                                        )
+                                    )
+                                },
+                                onMoveFile = {
+                                    viewModel.dispatch(
+                                        FileManagerIntent.ExportFile(
+                                            file.fileName,
+                                            File(localDirectory, file.fileName).absolutePath,
+                                            deleteRemoteAfterExport = true
+                                        )
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -1470,5 +1635,143 @@ private fun chooseExportDirectory(): String? {
         chooser.selectedFile?.absolutePath
     } else {
         null
+    }
+}
+
+@Composable
+private fun RemoteFileGridTile(
+    file: FileItem,
+    currentDirectoryPath: String,
+    selectionMode: Boolean,
+    isSelected: Boolean,
+    fetchThumbnail: suspend () -> File?,
+    onClick: () -> Unit,
+    onInstallApk: () -> Unit,
+    onInspectApk: () -> Unit,
+    onPreviewImage: () -> Unit,
+    onPreviewArchive: () -> Unit,
+    onPreviewSqlite: () -> Unit,
+    onOpenWithSystem: () -> Unit,
+    onRenameFile: () -> Unit,
+    onCopyWithinDevice: () -> Unit,
+    onMoveWithinDevice: () -> Unit,
+    onChangePermissions: () -> Unit,
+    onPrepareExternalDrag: () -> Unit,
+    onDownloadFile: () -> Unit,
+    onDeleteFile: () -> Unit
+) {
+    var showContextMenu by remember { mutableStateOf(false) }
+    val isImage = !file.isDir && isImageFile(file.fileName)
+    val thumbnailBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = currentDirectoryPath,
+        key2 = file.fileName,
+        key3 = file.sizeBytes
+    ) {
+        value = if (isImage) {
+            val pulled = fetchThumbnail()
+            if (pulled != null && pulled.isFile) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { SkiaImage.makeFromEncoded(pulled.readBytes()).toComposeImageBitmap() }.getOrNull()
+                }
+            } else null
+        } else null
+    }
+
+    Box {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(selectionMode) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (!selectionMode && event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                event.changes.forEach { it.consume() }
+                                showContextMenu = true
+                            }
+                        }
+                    }
+                }
+                .clickable(onClick = onClick),
+            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary) else null,
+            shape = FluentTheme.shapes.control
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(78.dp)
+                        .clip(FluentTheme.shapes.control),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = thumbnailBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = file.fileName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        val tileIcon = when {
+                            file.isDir -> Icons.Regular.Folder
+                            isImage -> Icons.Regular.ImageIcon
+                            SqliteReader.isSqliteFile(file.fileName) -> Icons.Regular.Storage
+                            else -> Icons.Regular.Document
+                        }
+                        Icon(
+                            imageVector = tileIcon,
+                            contentDescription = null,
+                            tint = if (file.isDir) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    if (selectionMode) {
+                        Box(modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                            Checkbox(checked = isSelected, onCheckedChange = { onClick() })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = file.fileName,
+                    style = FluentTheme.typography.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!file.isDir && file.size.isNotEmpty()) {
+                    Text(
+                        text = file.size,
+                        style = FluentTheme.typography.caption,
+                        color = FluentTheme.colors.text.text.secondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        FileItemContextMenu(
+            file = file,
+            expanded = showContextMenu,
+            onDismiss = { showContextMenu = false },
+            onInstallApk = onInstallApk,
+            onInspectApk = onInspectApk,
+            onPreviewImage = onPreviewImage,
+            onPreviewArchive = onPreviewArchive,
+            onPreviewSqlite = onPreviewSqlite,
+            onOpenWithSystem = onOpenWithSystem,
+            onRenameFile = onRenameFile,
+            onCopyWithinDevice = onCopyWithinDevice,
+            onMoveWithinDevice = onMoveWithinDevice,
+            onChangePermissions = onChangePermissions,
+            onPrepareExternalDrag = onPrepareExternalDrag,
+            onDownloadFile = onDownloadFile,
+            onDeleteFile = onDeleteFile
+        )
     }
 }

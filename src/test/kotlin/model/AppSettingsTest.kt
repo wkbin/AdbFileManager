@@ -34,5 +34,35 @@ class AppSettingsTest {
         assertEquals("", AppSettings.customAdbPath)
         assertTrue(AppSettings.showHiddenFiles)
         assertEquals(SortType.TYPE_ASC, AppSettings.defaultSortType)
+        assertEquals(0.5f, AppSettings.localPaneRatio)
+    }
+
+    @Test
+    fun `clamps localPaneRatio and persists deviceAlias and terminal snippets`() {
+        val prevRatio = AppSettings.localPaneRatio
+        val prevSnippets = AppSettings.customTerminalSnippets
+        val testId = "test-device-alias-spec"
+        try {
+            AppSettings.localPaneRatio = 0.05f
+            assertEquals(0.25f, AppSettings.localPaneRatio)
+            AppSettings.localPaneRatio = 0.95f
+            assertEquals(0.75f, AppSettings.localPaneRatio)
+            AppSettings.localPaneRatio = 0.6f
+            assertEquals(0.6f, AppSettings.localPaneRatio)
+
+            AppSettings.setDeviceAlias(testId, "Pixel 测试机")
+            assertEquals("Pixel 测试机", AppSettings.deviceAlias(testId))
+            val dev = data.remote.adb.AdbDevice(testId, data.remote.adb.AdbWifiState(false, "", ""), "Pixel 8")
+            assertEquals("Pixel 测试机 ($testId)", dev.displayName(AppSettings.deviceAlias(testId)))
+            AppSettings.setDeviceAlias(testId, "   ")
+            assertEquals("Pixel 8 ($testId)", dev.displayName(AppSettings.deviceAlias(testId)))
+
+            AppSettings.customTerminalSnippets = listOf("dumpsys battery", "getprop", "dumpsys battery")
+            assertEquals(listOf("dumpsys battery", "getprop"), AppSettings.customTerminalSnippets)
+        } finally {
+            AppSettings.localPaneRatio = prevRatio
+            AppSettings.setDeviceAlias(testId, "")
+            AppSettings.customTerminalSnippets = prevSnippets
+        }
     }
 }

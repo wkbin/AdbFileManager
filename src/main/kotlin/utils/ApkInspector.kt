@@ -2,6 +2,7 @@ package utils
 
 import model.ApkPreviewInfo
 import net.dongliu.apk.parser.ApkFile
+import net.dongliu.apk.parser.bean.Icon
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
@@ -42,6 +43,18 @@ object ApkInspector {
         }
     }
 
+    fun extractBestIcon(apk: ApkFile): ByteArray? = runCatching {
+        apk.allIcons
+            .asSequence()
+            .filter { icon ->
+                icon.isFile &&
+                    icon.data?.isNotEmpty() == true &&
+                    icon.path.substringAfterLast('.', "").lowercase() in ICON_EXTENSIONS
+            }
+            .maxByOrNull { icon -> (icon as? Icon)?.density ?: 0 }
+            ?.data
+    }.getOrNull()
+
     private fun parseSingleApk(
         apkToRead: File,
         originalFile: File,
@@ -50,15 +63,7 @@ object ApkInspector {
         return ApkFile(apkToRead).use { apk ->
             apk.preferredLocale = Locale.getDefault()
             val meta = apk.apkMeta
-            val iconData = runCatching {
-                apk.iconFiles
-                    .filter { icon ->
-                        val ext = icon.path.substringAfterLast('.', "").lowercase()
-                        icon.data?.isNotEmpty() == true && ext in ICON_EXTENSIONS
-                    }
-                    .maxByOrNull { it.density }
-                    ?.data
-            }.getOrNull()
+            val iconData = extractBestIcon(apk)
 
             ApkPreviewInfo(
                 fileName = originalFile.name,

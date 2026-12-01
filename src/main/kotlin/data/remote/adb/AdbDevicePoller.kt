@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 
 class AdbDevicePoller(private val adb: Adb) {
@@ -16,20 +17,48 @@ class AdbDevicePoller(private val adb: Adb) {
     private val _currentDevice = MutableStateFlow<AdbDevice?>(null)
     val currentDevice: StateFlow<AdbDevice?> = _currentDevice
 
+    private val _discoveredEndpoints = MutableStateFlow<List<WirelessEndpoint>>(emptyList())
+    val discoveredEndpoints: StateFlow<List<WirelessEndpoint>> = _discoveredEndpoints
+
+    private val modelNameCache = ConcurrentHashMap<String, String>()
+
     private val fileOperations = AdbFileOperations(adb, { _currentDevice.value })
 
     fun filesFor(device: AdbDevice): AdbFileOperations = AdbFileOperations(adb, { device })
+
+    suspend fun refreshDiscoveredEndpoints() {
+        runCatching { adb.startWirelessDiscovery() }
+        _discoveredEndpoints.value = adb.discoveredConnectEndpoints()
+    }
 
     fun startPolling(scope: CoroutineScope) = scope.launch(Dispatchers.IO) {
         while (isActive) {
             try {
                 val deviceIds = adb.devices()
-                val list = deviceIds.map { id -> AdbDevice(id, adb.wifiState(id)) }
+                val list = deviceIds.map { id ->
+                    val wifiState = adb.wifiState(id)
+                    val baseDevice = AdbDevice(id, wifiState)
+                    val modelName = modelNameCache[id] ?: runCatching {
+                        adb.shellQuiet(baseDevice, "getprop", "ro.product.model", throwOnError = false)
+                            .firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    }.getOrDefault("").also { resolved ->
+                        if (resolved.isNotEmpty()) modelNameCache[id] = resolved
+                    }
+                    baseDevice.copy(modelName = modelName)
+                }
                 _devices.value = list
+                _discoveredEndpoints.value = adb.discoveredConnectEndpoints()
 
                 val current = _currentDevice.value
                 if (current == null || list.none { it.deviceId == current.deviceId }) {
                     _currentDevice.value = pickFallbackDevice(list)
+                } else {
+                    val refreshed = list.firstOrNull { it.deviceId == current.deviceId }
+                    if (refreshed != null && refreshed != current) {
+                        _currentDevice.value = refreshed
+                    }
                 }
             } catch (e: Exception) {
                 println("ADB polling error: ${e.message}")
@@ -71,7 +100,19 @@ class AdbDevicePoller(private val adb: Adb) {
         runAsPackage: String = ""
     ): List<String> = fileOperations.searchFiles(directoryPath, query, maxDepth, accessMode, runAsPackage)
 
-    suspend fun push(originPath: String, destinationPath: String) = fileOperations.push(originPath, destinationPath)
+    suspend fun listFilesForSync(
+        directoryPath: String,
+        maxDepth: Int = 5,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ): List<model.SyncFileEntry> = fileOperations.listFilesForSync(directoryPath, maxDepth, accessMode, runAsPackage)
+
+    suspend fun push(
+        originPath: String,
+        destinationPath: String,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) = fileOperations.push(originPath, destinationPath, accessMode, runAsPackage)
 
     suspend fun pull(
         originPath: String,
@@ -113,13 +154,39 @@ class AdbDevicePoller(private val adb: Adb) {
         runAsPackage: String = ""
     ) = fileOperations.createDirectory(directoryPath, dirName, accessMode, runAsPackage)
 
-    suspend fun createFile(directoryPath: String, fileName: String, content: String) = fileOperations.createFile(directoryPath, fileName, content)
-    suspend fun changePermissions(directoryPath: String, fileName: String, permissions: String) = fileOperations.changePermissions(directoryPath, fileName, permissions)
+    suspend fun createFile(
+        directoryPath: String,
+        fileName: String,
+        content: String,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) = fileOperations.createFile(directoryPath, fileName, content, accessMode, runAsPackage)
+
+    suspend fun changePermissions(
+        directoryPath: String,
+        fileName: String,
+        permissions: String,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) = fileOperations.changePermissions(directoryPath, fileName, permissions, accessMode, runAsPackage)
+
     suspend fun installApk(filePath: String): String = fileOperations.installApk(filePath)
     suspend fun installLocalPackage(localFile: java.io.File, onProgress: (Int) -> Unit = {}): String =
         fileOperations.installLocalPackage(localFile, onProgress)
-    suspend fun copyFile(sourcePath: String, destDirectory: String) = fileOperations.copyFile(sourcePath, destDirectory)
-    suspend fun moveFile(sourcePath: String, destDirectory: String) = fileOperations.moveFile(sourcePath, destDirectory)
+
+    suspend fun copyFile(
+        sourcePath: String,
+        destDirectory: String,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) = fileOperations.copyFile(sourcePath, destDirectory, accessMode, runAsPackage)
+
+    suspend fun moveFile(
+        sourcePath: String,
+        destDirectory: String,
+        accessMode: model.RemoteAccessMode = model.RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) = fileOperations.moveFile(sourcePath, destDirectory, accessMode, runAsPackage)
     suspend fun getInstalledPackages(filter: model.AppListFilter = model.AppListFilter.THIRD_PARTY) =
         fileOperations.getInstalledPackages(filter)
     suspend fun getPackageFlags() = fileOperations.getPackageFlags()

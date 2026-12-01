@@ -8,6 +8,7 @@ import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.Add
 import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.DocumentText
 import io.github.composefluent.icons.regular.Folder
 
 import io.github.composefluent.FluentTheme
@@ -44,6 +45,8 @@ import navigation.Screen
 import org.koin.compose.viewmodel.koinViewModel
 import view.components.CustomWindowFrame
 import view.components.DeviceConnectionWizard
+import view.components.LogcatPanel
+import view.components.MultiDeviceBroadcastDialog
 import view.components.SettingsDialog
 import view.components.TransferConflictDialog
 import view.components.TransferQueueBar
@@ -62,6 +65,7 @@ fun FrameWindowScope.MainScreen(
     val navController = rememberNavController()
     val devices by viewModel.devices.collectAsState()
     val currentDevice by viewModel.currentDevice.collectAsState()
+    val discoveredEndpoints by viewModel.discoveredEndpoints.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
     val connectionError by viewModel.connectionError.collectAsState()
     val fileManager = koinViewModel<FileManagerViewModel>(key = "remote-file-pane")
@@ -70,6 +74,7 @@ fun FrameWindowScope.MainScreen(
     val transferConflict by fileManager.transferConflict.collectAsState()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showMultiDeviceDialog by remember { mutableStateOf(false) }
     var settingsVersion by remember { mutableIntStateOf(0) }
     val adbStore = org.koin.compose.koinInject<runtime.AdbStore>()
     val bundledAdbPath = remember(adbStore) {
@@ -127,6 +132,7 @@ fun FrameWindowScope.MainScreen(
         },
         onTerminalClick = ::openTerminal,
         onSettingsClick = { showSettingsDialog = true },
+        onMultiDeviceClick = { showMultiDeviceDialog = true },
         onCloseRequest = onCloseRequest
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -135,6 +141,7 @@ fun FrameWindowScope.MainScreen(
                     sessions = terminalSessions,
                     selectedIndex = selectedTerminalIndex,
                     onSelectFiles = { selectedTerminalIndex = -1 },
+                    onSelectLogcat = { selectedTerminalIndex = -2 },
                     onSelectTerminal = { selectedTerminalIndex = it },
                     onCloseTerminal = ::closeTerminal,
                     onNewTerminal = ::openTerminal
@@ -143,15 +150,26 @@ fun FrameWindowScope.MainScreen(
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val selectedSession = terminalSessions.getOrNull(selectedTerminalIndex)
-                if (selectedSession != null) {
+                if (selectedTerminalIndex == -2 && currentDevice != null) {
+                    LogcatPanel(
+                        streamKey = currentDevice?.deviceId,
+                        logcatFlowProvider = fileManager::logcatFlow,
+                        loadProcesses = fileManager::logcatProcesses,
+                        onClearDeviceLogcat = fileManager::clearLogcat,
+                        onExportSuccess = {},
+                        modifier = Modifier.fillMaxSize().padding(12.dp)
+                    )
+                } else if (selectedSession != null) {
                     TerminalPanel(selectedSession)
                 } else {
                     NavHost(navController = navController, startDestination = Screen.ConnectionWizard.name) {
                         composable(Screen.ConnectionWizard.name) {
                             DeviceConnectionWizard(
-                                onRefresh = { },
+                                onRefresh = { viewModel.refreshWirelessDiscovery() },
                                 onPairAndConnectDevice = viewModel::pairAndConnectDevice,
-                                onPairAndConnectWithQrCode = viewModel::pairAndConnectWithQrCode
+                                onPairAndConnectWithQrCode = viewModel::pairAndConnectWithQrCode,
+                                discoveredEndpoints = discoveredEndpoints,
+                                onOpenWirelessDiscovery = viewModel::refreshWirelessDiscovery
                             )
                         }
                         composable(Screen.FileManager.name) {
@@ -208,6 +226,17 @@ fun FrameWindowScope.MainScreen(
             }
         )
     }
+
+    if (showMultiDeviceDialog) {
+        MultiDeviceBroadcastDialog(
+            visible = showMultiDeviceDialog,
+            devices = devices,
+            onRunShell = viewModel::runShellOnDevice,
+            onInstallApk = { device, apk -> viewModel.installApkOnDevice(device, apk) },
+            onPushPath = { device, file, remoteDir -> viewModel.pushLocalPathToDevice(device, file, remoteDir) },
+            onDismiss = { showMultiDeviceDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -215,6 +244,7 @@ private fun TerminalTabBar(
     sessions: List<AdbShellSession>,
     selectedIndex: Int,
     onSelectFiles: () -> Unit,
+    onSelectLogcat: () -> Unit,
     onSelectTerminal: (Int) -> Unit,
     onCloseTerminal: (Int) -> Unit,
     onNewTerminal: () -> Unit
@@ -237,6 +267,21 @@ private fun TerminalTabBar(
             ) {
                 Icon(Icons.Regular.Folder, contentDescription = null)
                 Text(strings.terminalFilesTab, modifier = Modifier.padding(start = 6.dp))
+            }
+
+            Row(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .background(
+                        if (selectedIndex == -2) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
+                        FluentTheme.shapes.control
+                    )
+                    .clickable(onClick = onSelectLogcat)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Regular.DocumentText, contentDescription = null)
+                Text(strings.dockedLogcatTab, modifier = Modifier.padding(start = 6.dp))
             }
 
             sessions.forEachIndexed { index, _ ->

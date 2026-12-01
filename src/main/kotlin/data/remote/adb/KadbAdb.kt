@@ -148,6 +148,10 @@ class KadbAdb(
 
     private suspend fun startDiscovery() = withContext(Dispatchers.IO) { discovery.start() }
 
+    override suspend fun startWirelessDiscovery() = startDiscovery()
+
+    override fun discoveredConnectEndpoints(): List<WirelessEndpoint> = discovery.connectDevices
+
     override fun close() = discovery.close()
 
     override suspend fun wifiState(deviceId: String): AdbWifiState {

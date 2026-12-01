@@ -12,6 +12,8 @@ import view.fluent.*
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import data.remote.adb.WirelessEndpoint
 import data.remote.adb.WirelessQrPairing
 import data.remote.adb.WirelessQrStage
 import kotlinx.coroutines.CancellationException
@@ -39,7 +42,9 @@ import kotlin.math.floor
 fun DeviceConnectionWizard(
     onRefresh: () -> Unit,
     onPairAndConnectDevice: (ipAddress: String, port: String, pairingPort: String, pairingCode: String) -> Unit,
-    onPairAndConnectWithQrCode: suspend (WirelessQrPairing, (WirelessQrStage) -> Unit) -> Unit
+    onPairAndConnectWithQrCode: suspend (WirelessQrPairing, (WirelessQrStage) -> Unit) -> Unit,
+    discoveredEndpoints: List<WirelessEndpoint> = emptyList(),
+    onOpenWirelessDiscovery: () -> Unit = {}
 ) {
     var showWizard by remember { mutableStateOf(false) }
     var showWirelessDialog by remember { mutableStateOf(false) }
@@ -181,6 +186,10 @@ fun DeviceConnectionWizard(
         var stage by remember(pairing) { mutableStateOf(WirelessQrStage.WAITING_FOR_SCAN) }
         var failed by remember(pairing) { mutableStateOf(false) }
 
+        LaunchedEffect(showWirelessDialog) {
+            if (showWirelessDialog) onOpenWirelessDiscovery()
+        }
+
         if (pairing != null) {
             LaunchedEffect(pairing) {
                 try {
@@ -239,6 +248,61 @@ fun DeviceConnectionWizard(
                             Text(status)
                         }
                     } else {
+                        if (discoveredEndpoints.isNotEmpty()) {
+                            Text(
+                                text = strings.wirelessDiscoveredTitle,
+                                style = FluentTheme.typography.bodyStrong,
+                                color = FluentTheme.colors.text.text.primary
+                            )
+                            Surface(
+                                color = FluentTheme.colors.background.card.secondary,
+                                shape = FluentTheme.shapes.control,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp)
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    items(discoveredEndpoints, key = { "${it.host}:${it.port}" }) { endpoint ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = endpoint.name,
+                                                    style = FluentTheme.typography.bodyStrong,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "${endpoint.host}:${endpoint.port}",
+                                                    style = FluentTheme.typography.caption,
+                                                    color = FluentTheme.colors.text.text.secondary
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    ipAddress = endpoint.host
+                                                    port = endpoint.port.toString()
+                                                    onPairAndConnectDevice(endpoint.host, endpoint.port.toString(), "", "")
+                                                    showWirelessDialog = false
+                                                }
+                                            ) {
+                                                Text(strings.wirelessConnectAction)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (model.AppSettings.useKadbWireless) {
+                            Text(
+                                text = strings.wirelessDiscoveredEmpty,
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.text.secondary
+                            )
+                        }
+
                         Column {
                             Text(strings.deviceWirelessGuideStep2())
                             Text("   - Settings > System > Developer options")

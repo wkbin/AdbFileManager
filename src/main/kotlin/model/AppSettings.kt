@@ -23,6 +23,10 @@ object AppSettings {
     private const val KEY_LANGUAGE_CODE = "languageCode"
     private const val KEY_LAST_LOCAL_DIR = "lastLocalDir"
     private const val KEY_LAST_REMOTE_DIR = "lastRemoteDir"
+    private const val KEY_LOCAL_PANE_RATIO = "localPaneRatio"
+    private const val KEY_GRID_VIEW_MODE = "gridViewMode"
+    private const val KEY_CUSTOM_TERMINAL_SNIPPETS = "customTerminalSnippets"
+    private const val KEY_DEVICE_ALIAS_PREFIX = "deviceAlias_"
     // Scrcpy settings
     private const val KEY_SCRCPY_MAX_FPS = "scrcpyMaxFps"
     private const val KEY_SCRCPY_BITRATE = "scrcpyBitrate"
@@ -191,12 +195,58 @@ object AppSettings {
         showHiddenFiles = true
         defaultSortType = SortType.TYPE_ASC
         transferConcurrency = 1
+        localPaneRatio = 0.5f
+        gridViewMode = false
         scrcpyMaxFps = 60
         scrcpyBitrate = 0
         scrcpyTurnScreenOff = false
         scrcpyStayAwake = false
         scrcpyCustomPath = ""
     }
+
+    /** 设备文件窗格是否使用缩略图网格视图 */
+    var gridViewMode: Boolean
+        get() = runCatching { preferences.getBoolean(KEY_GRID_VIEW_MODE, false) }.getOrDefault(false)
+        set(value) {
+            runCatching { preferences.putBoolean(KEY_GRID_VIEW_MODE, value) }
+        }
+
+    /** 左右双栏宽度比例（左侧本地窗格占比，范围 0.25f..0.75f） */
+    var localPaneRatio: Float
+        get() = runCatching {
+            preferences.getFloat(KEY_LOCAL_PANE_RATIO, 0.5f).coerceIn(0.25f, 0.75f)
+        }.getOrDefault(0.5f)
+        set(value) {
+            runCatching { preferences.putFloat(KEY_LOCAL_PANE_RATIO, value.coerceIn(0.25f, 0.75f)) }
+        }
+
+    /** 自定义设备备注名 */
+    fun deviceAlias(deviceId: String): String =
+        runCatching { preferences.get(KEY_DEVICE_ALIAS_PREFIX + deviceId, "") }.getOrDefault("")
+
+    fun setDeviceAlias(deviceId: String, alias: String) {
+        runCatching {
+            val trimmed = alias.trim()
+            if (trimmed.isEmpty()) {
+                preferences.remove(KEY_DEVICE_ALIAS_PREFIX + deviceId)
+            } else {
+                preferences.put(KEY_DEVICE_ALIAS_PREFIX + deviceId, trimmed)
+            }
+        }
+    }
+
+    /** 终端自定义常用命令片段列表 */
+    var customTerminalSnippets: List<String>
+        get() = runCatching {
+            val raw = preferences.get(KEY_CUSTOM_TERMINAL_SNIPPETS, "")
+            if (raw.isBlank()) emptyList() else raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+        set(value) {
+            runCatching {
+                val cleaned = value.map { it.replace("\r", " ").replace("\n", " ").trim() }.filter { it.isNotEmpty() }.distinct()
+                preferences.put(KEY_CUSTOM_TERMINAL_SNIPPETS, cleaned.joinToString("\n"))
+            }
+        }
 
     // ── Scrcpy 投屏设置 ─────────────────────────────────────────────
 

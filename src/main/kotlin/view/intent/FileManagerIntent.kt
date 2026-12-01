@@ -141,4 +141,11 @@ sealed class FileManagerIntent {
     object StartScreenMirror : FileManagerIntent()
     object DismissScrcpyDialog : FileManagerIntent()
     object RetryScrcpy : FileManagerIntent()
+
+    // SQLite preview, Thumbnail Grid & Folder Sync
+    data class PreviewSqlite(val fileName: String) : FileManagerIntent()
+    object DismissSqlitePreview : FileManagerIntent()
+    object ToggleGridViewMode : FileManagerIntent()
+    object ShowFolderSync : FileManagerIntent()
+    object DismissFolderSync : FileManagerIntent()
 }

@@ -70,6 +70,7 @@ fun SettingsDialog(
     var isUpdatingScrcpy by remember(visible) { mutableStateOf(false) }
     var scrcpyUpdateStatus by remember(visible) { mutableStateOf<String?>(null) }
     var scrcpyUpdateFailed by remember(visible) { mutableStateOf(false) }
+    var thumbnailCacheStats by remember(visible) { mutableStateOf(utils.ThumbnailCacheManager.inspectStats()) }
 
     // Test ADB state
     var isTestingAdb by remember { mutableStateOf(false) }
@@ -428,6 +429,39 @@ fun SettingsDialog(
                                     })
                                 }
                             }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.settingsThumbnailCache, style = FluentTheme.typography.body, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = strings.settingsThumbnailCacheDesc(
+                                    model.formatBytes(thumbnailCacheStats.totalBytes),
+                                    thumbnailCacheStats.fileCount
+                                ),
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.text.secondary
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = thumbnailCacheStats.fileCount > 0,
+                            onClick = {
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    utils.ThumbnailCacheManager.clearCache()
+                                    val updated = utils.ThumbnailCacheManager.inspectStats()
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        thumbnailCacheStats = updated
+                                    }
+                                }
+                            }
+                        ) {
+                            Text(strings.settingsClearThumbnailCache)
                         }
                     }
 

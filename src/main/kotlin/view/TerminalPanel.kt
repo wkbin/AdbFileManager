@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
 import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.Add
 import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Stop
@@ -14,12 +15,16 @@ import io.github.composefluent.component.Icon
 import view.fluent.*
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.remote.adb.AdbShellSession
 import data.remote.adb.TerminalMode
+import model.AppSettings
 import model.StringsManager
 import view.components.dnd.adbDndTarget
 import java.io.File
@@ -68,6 +74,9 @@ fun TerminalPanel(session: AdbShellSession) {
     var history by remember { mutableStateOf(emptyList<String>()) }
     var historyIndex by remember { mutableIntStateOf(-1) }
     var showSnippets by remember { mutableStateOf(false) }
+    var customSnippets by remember { mutableStateOf(AppSettings.customTerminalSnippets) }
+    var showAddSnippetDialog by remember { mutableStateOf(false) }
+    var snippetDraft by remember { mutableStateOf("") }
 
     fun submit() {
         val normalized = command.trim()
@@ -136,6 +145,53 @@ fun TerminalPanel(session: AdbShellSession) {
                         Text(" Snippets", fontFamily = FontFamily.Monospace)
                     }
                     DropdownMenu(expanded = showSnippets, onDismissRequest = { showSnippets = false }) {
+                        DropdownMenuItem(
+                            text = { Text(strings.terminalAddSnippet) },
+                            leadingIcon = { Icon(Icons.Regular.Add, contentDescription = null) },
+                            onClick = {
+                                showSnippets = false
+                                snippetDraft = command.trim()
+                                showAddSnippetDialog = true
+                            }
+                        )
+                        if (customSnippets.isNotEmpty()) {
+                            HorizontalDivider()
+                            customSnippets.forEach { snippet ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = snippet,
+                                                fontFamily = FontFamily.Monospace,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            IconButton(
+                                                onClick = {
+                                                    val updated = customSnippets.filterNot { it == snippet }
+                                                    customSnippets = updated
+                                                    AppSettings.customTerminalSnippets = updated
+                                                },
+                                                modifier = Modifier.size(22.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Regular.Delete,
+                                                    contentDescription = strings.terminalRemoveSnippet,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = colors.system.critical
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        showSnippets = false
+                                        command = snippet
+                                        focusRequester.requestFocus()
+                                    }
+                                )
+                            }
+                        }
+                        HorizontalDivider()
                         TERMINAL_SNIPPETS.forEach { snippet ->
                             DropdownMenuItem(
                                 text = { Text(snippet, fontFamily = FontFamily.Monospace) },
@@ -245,6 +301,43 @@ fun TerminalPanel(session: AdbShellSession) {
                 )
             }
         }
+    }
+
+    if (showAddSnippetDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddSnippetDialog = false },
+            title = { Text(strings.terminalAddSnippet) },
+            text = {
+                OutlinedTextField(
+                    value = snippetDraft,
+                    onValueChange = { snippetDraft = it },
+                    singleLine = true,
+                    placeholder = { Text(strings.terminalSnippetPlaceholder) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = snippetDraft.trim()
+                        if (cleaned.isNotEmpty()) {
+                            val updated = (listOf(cleaned) + customSnippets).distinct()
+                            customSnippets = updated
+                            AppSettings.customTerminalSnippets = updated
+                        }
+                        showAddSnippetDialog = false
+                    },
+                    enabled = snippetDraft.isNotBlank()
+                ) {
+                    Text(strings.commonConfirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSnippetDialog = false }) {
+                    Text(strings.fileCancel)
+                }
+            }
+        )
     }
 }
 

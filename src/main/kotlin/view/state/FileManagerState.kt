@@ -76,6 +76,15 @@ data class FileManagerState(
     val archiveEntries: List<ArchiveEntryInfo> = emptyList(),
     val isArchivePreviewLoading: Boolean = false,
 
+    // SQLite viewer & Thumbnail Grid & Folder Sync
+    val showSqlitePreviewDialog: Boolean = false,
+    val sqlitePreviewName: String = "",
+    val sqlitePreviewFile: File? = null,
+    val isSqlitePreviewLoading: Boolean = false,
+    val sqlitePreviewError: String? = null,
+    val showFolderSyncDialog: Boolean = false,
+    val gridViewMode: Boolean = AppSettings.gridViewMode,
+
     // Search dialog & recursive search
     val showSearchDialog: Boolean = false,
     val recursiveSearchResults: List<FileItem> = emptyList(),

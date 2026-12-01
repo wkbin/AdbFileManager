@@ -80,20 +80,57 @@ fun LogcatDialog(
 ) {
     if (!visible) return
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        DialogSurface(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 1080.dp)
+                .fillMaxWidth()
+                .heightIn(max = 800.dp)
+                .fillMaxHeight(0.9f),
+            shape = FluentTheme.shapes.overlay
+        ) {
+            LogcatPanel(
+                streamKey = visible,
+                logcatFlowProvider = logcatFlowProvider,
+                loadProcesses = loadProcesses,
+                onClearDeviceLogcat = onClearDeviceLogcat,
+                onExportSuccess = onExportSuccess,
+                onDismiss = onDismiss,
+                modifier = Modifier.fillMaxSize().padding(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun LogcatPanel(
+    streamKey: Any?,
+    logcatFlowProvider: () -> Flow<String>,
+    loadProcesses: suspend () -> Map<String, String>,
+    onClearDeviceLogcat: suspend () -> Unit,
+    onExportSuccess: (String) -> Unit,
+    onDismiss: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
     val strings by StringsManager.strings.collectAsState()
-    val entries = remember { mutableStateListOf<LogcatEntry>() }
+    val entries = remember(streamKey) { mutableStateListOf<LogcatEntry>() }
     var minLevel by remember { mutableStateOf(LogLevel.VERBOSE) }
     var filterQuery by remember { mutableStateOf("") }
     var processQuery by remember { mutableStateOf("") }
     var processes by remember { mutableStateOf(emptyMap<String, String>()) }
     var paused by remember { mutableStateOf(false) }
     var autoScroll by remember { mutableStateOf(true) }
-    var nextId by remember { mutableStateOf(1L) }
+    var nextId by remember(streamKey) { mutableStateOf(1L) }
     var exportError by remember { mutableStateOf<String?>(null) }
+    var exportSuccessPath by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(streamKey) {
         entries.clear()
         nextId = 1L
         try {
@@ -109,11 +146,11 @@ fun LogcatDialog(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // The device may disconnect while the dialog is open.
+            // The device may disconnect while the panel is open.
         }
     }
 
-    LaunchedEffect(processQuery.isNotBlank()) {
+    LaunchedEffect(streamKey, processQuery.isNotBlank()) {
         if (processQuery.isBlank()) return@LaunchedEffect
         while (true) {
             try {
@@ -151,144 +188,141 @@ fun LogcatDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        DialogSurface(
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .widthIn(max = 1080.dp)
-                .fillMaxWidth()
-                .heightIn(max = 800.dp)
-                .fillMaxHeight(0.9f),
-            shape = FluentTheme.shapes.overlay
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Regular.Code,
-                        contentDescription = null,
-                        tint = FluentTheme.colors.text.accent.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = strings.logcatTitle,
-                        style = FluentTheme.typography.subtitle,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(onClick = { paused = !paused }) {
-                        Icon(
-                            imageVector = if (paused) Icons.Regular.Play else Icons.Regular.Pause,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (paused) strings.logcatResume else strings.logcatPause)
-                    }
-                    OutlinedButton(onClick = {
-                        entries.clear()
-                        scope.launch(Dispatchers.IO) { runCatching { onClearDeviceLogcat() } }
-                    }) {
-                        Icon(Icons.Regular.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.commonClear)
-                    }
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            exportError = null
-                            try {
-                                val outFile = withContext(Dispatchers.IO) {
-                                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS").format(Date())
-                                    File(AppSettings.getExportDirectory(), "logcat_$timestamp.log").apply {
-                                        writeText(filteredEntries.joinToString("\n") { it.rawLine })
-                                    }
-                                }
-                                onExportSuccess(outFile.absolutePath)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                exportError = strings.fileExportFailed(error.message.orEmpty())
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Regular.ArrowDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.logcatExport)
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = filterQuery,
-                        onValueChange = { filterQuery = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text(strings.logcatFilterPlaceholder) },
-                        leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null) }
-                    )
-                    LogLevel.entries.forEach { level ->
-                        FilterChip(
-                            selected = minLevel == level,
-                            onClick = { minLevel = level },
-                            label = { Text(level.label) }
-                        )
-                    }
-                    FilterChip(
-                        selected = autoScroll,
-                        onClick = { autoScroll = !autoScroll },
-                        label = { Text(strings.logcatAutoScroll) }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = processQuery,
-                    onValueChange = { processQuery = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    singleLine = true,
-                    placeholder = { Text(strings.logcatProcessFilter) }
+            Icon(
+                Icons.Regular.Code,
+                contentDescription = null,
+                tint = FluentTheme.colors.text.accent.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = strings.logcatTitle,
+                style = FluentTheme.typography.subtitle,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { paused = !paused }) {
+                Icon(
+                    imageVector = if (paused) Icons.Regular.Play else Icons.Regular.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
                 )
-                exportError?.let { Text(it, color = FluentTheme.colors.system.critical) }
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider()
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(FluentTheme.colors.background.solid.base)
-                        .padding(8.dp)
-                ) {
-                    SelectionContainer {
-                        ScrollableList(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            items(filteredEntries, key = { it.id }) { entry ->
-                                Text(
-                                    text = entry.rawLine,
-                                    color = logLevelColor(entry.level),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp
-                                )
+                Spacer(Modifier.width(4.dp))
+                Text(if (paused) strings.logcatResume else strings.logcatPause)
+            }
+            OutlinedButton(onClick = {
+                entries.clear()
+                scope.launch(Dispatchers.IO) { runCatching { onClearDeviceLogcat() } }
+            }) {
+                Icon(Icons.Regular.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(strings.commonClear)
+            }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    exportError = null
+                    exportSuccessPath = null
+                    try {
+                        val outFile = withContext(Dispatchers.IO) {
+                            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS").format(Date())
+                            File(AppSettings.getExportDirectory(), "logcat_$timestamp.log").apply {
+                                writeText(filteredEntries.joinToString("\n") { it.rawLine })
                             }
                         }
+                        exportSuccessPath = outFile.absolutePath
+                        onExportSuccess(outFile.absolutePath)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        exportError = strings.fileExportFailed(error.message.orEmpty())
+                    }
+                }
+            }) {
+                Icon(Icons.Regular.ArrowDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(strings.logcatExport)
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text(strings.logcatFilterPlaceholder) },
+                leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null) }
+            )
+            LogLevel.entries.forEach { level ->
+                FilterChip(
+                    selected = minLevel == level,
+                    onClick = { minLevel = level },
+                    label = { Text(level.label) }
+                )
+            }
+            FilterChip(
+                selected = autoScroll,
+                onClick = { autoScroll = !autoScroll },
+                label = { Text(strings.logcatAutoScroll) }
+            )
+        }
+
+        OutlinedTextField(
+            value = processQuery,
+            onValueChange = { processQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            singleLine = true,
+            placeholder = { Text(strings.logcatProcessFilter) }
+        )
+        exportError?.let { Text(it, color = FluentTheme.colors.system.critical) }
+        exportSuccessPath?.let { path ->
+            Text(
+                text = strings.logcatExportedInline(path),
+                color = FluentTheme.colors.system.success,
+                style = FluentTheme.typography.caption,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider()
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(FluentTheme.colors.background.solid.base)
+                .padding(8.dp)
+        ) {
+            SelectionContainer {
+                ScrollableList(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(filteredEntries, key = { it.id }) { entry ->
+                        Text(
+                            text = entry.rawLine,
+                            color = logLevelColor(entry.level),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
                     }
                 }
             }

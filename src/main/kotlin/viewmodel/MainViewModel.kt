@@ -9,8 +9,10 @@ import kotlinx.coroutines.launch
 import data.remote.adb.Adb
 import data.remote.adb.AdbDevice
 import data.remote.adb.AdbDevicePoller
+import data.remote.adb.WirelessEndpoint
 import data.remote.adb.WirelessQrPairing
 import data.remote.adb.WirelessQrStage
+import java.io.File
 import utils.UpdateInfo
 import utils.VersionChecker
 
@@ -21,6 +23,7 @@ class MainViewModel(
 
     val devices: StateFlow<List<AdbDevice>> get() = adbDevicePoller.devices
     val currentDevice: StateFlow<AdbDevice?> get() = adbDevicePoller.currentDevice
+    val discoveredEndpoints: StateFlow<List<WirelessEndpoint>> get() = adbDevicePoller.discoveredEndpoints
 
     private val _connectionError = MutableStateFlow<String?>(null)
     val connectionError: StateFlow<String?> = _connectionError
@@ -71,6 +74,39 @@ class MainViewModel(
 
     suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit) {
         adb.pairAndConnectWithQrCode(pairing, onStage)
+    }
+
+    fun refreshWirelessDiscovery() {
+        viewModelScope.launch(Dispatchers.IO) {
+            adbDevicePoller.refreshDiscoveredEndpoints()
+        }
+    }
+
+    suspend fun runShellOnDevice(device: AdbDevice, command: String): List<String> {
+        val quoted = "'${command.replace("'", "'\\''")}'"
+        return adb.shell(device, "sh", "-c", quoted, throwOnError = true)
+    }
+
+    suspend fun installApkOnDevice(
+        device: AdbDevice,
+        apkFile: File,
+        onProgress: (Int) -> Unit = {}
+    ): String = adbDevicePoller.filesFor(device).installLocalPackage(apkFile, onProgress)
+
+    suspend fun pushLocalPathToDevice(
+        device: AdbDevice,
+        localSource: File,
+        remoteDirectory: String
+    ): String {
+        val cleanDestDir = "/${remoteDirectory.trim().trim('/')}"
+        val remoteTarget = if (cleanDestDir == "/") "/${localSource.name}" else "$cleanDestDir/${localSource.name}"
+        val ops = adbDevicePoller.filesFor(device)
+        if (localSource.isDirectory) {
+            ops.pushDirectoryWithProgress(localSource, remoteTarget) { _, _, _, _, _ -> }
+        } else {
+            ops.push(localSource.absolutePath, remoteTarget)
+        }
+        return remoteTarget
     }
 
     fun connect(device: AdbDevice) {

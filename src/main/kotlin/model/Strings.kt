@@ -470,4 +470,78 @@ interface Strings {
     val searchRecursiveRunning: String
     val searchNoMatches: String
     val sortNameZA: String
+
+    // Wireless LAN Discovery & Device Alias
+    val wirelessDiscoveredTitle: String
+    val wirelessDiscoveredEmpty: String
+    val wirelessConnectAction: String
+    val deviceRenameAlias: String
+    val deviceAliasPlaceholder: String
+
+    // Desktop UX: Trash, Context Menu, Split Pane
+    val localDeleteToTrash: String
+    val localDeletePermanently: String
+    val localDeleteTitle: String
+    fun localDeleteTrashConfirm(name: String): String
+    fun localDeletePermanentConfirm(name: String): String
+    fun localDeleteBatchConfirm(count: Int, toTrash: Boolean): String
+    val localTrashMoved: String
+    val localResetSplitRatio: String
+
+    // Docked Logcat, Custom Snippets & Multi-Device Broadcast
+    val dockedLogcatTab: String
+    val terminalAddSnippet: String
+    val terminalSnippetPlaceholder: String
+    val terminalRemoveSnippet: String
+    val multiDeviceBroadcast: String
+    val multiDeviceTargetDevices: String
+    val multiDeviceSelectAll: String
+    val multiDeviceShellTab: String
+    val multiDeviceApkTab: String
+    val multiDeviceCommandPlaceholder: String
+    val multiDeviceRunCommand: String
+    val multiDeviceChooseApkAndInstall: String
+    val multiDeviceRunning: String
+    fun multiDeviceSummary(success: Int, failed: Int): String
+
+    // Thumbnails, SQLite Viewer & Folder Sync
+    val viewModeList: String
+    val viewModeGrid: String
+    val commonPreviewSqlite: String
+    fun sqliteTitle(name: String): String
+    val sqliteTables: String
+    val sqliteNoTables: String
+    fun sqliteRowCount(count: Int): String
+    val sqlitePrevPage: String
+    val sqliteNextPage: String
+    val sqliteReadFailed: String
+    val folderSyncTitle: String
+    val folderSyncButton: String
+    val folderSyncScanning: String
+    val folderSyncModeLabel: String
+    val folderSyncModeTwoWay: String
+    val folderSyncModeUploadOnly: String
+    val folderSyncModeDownloadOnly: String
+    val folderSyncUpload: String
+    val folderSyncDownload: String
+    val folderSyncSame: String
+    val folderSyncExecute: String
+    val folderSyncNoDiff: String
+    fun folderSyncQueued(count: Int): String
+    fun folderSyncSummary(uploads: Int, downloads: Int): String
+
+    // Additional Polish: Cache, SQLite enhancements & Multi-Device File Push
+    val settingsThumbnailCache: String
+    fun settingsThumbnailCacheDesc(sizeText: String, fileCount: Int): String
+    val settingsClearThumbnailCache: String
+    val sqliteSearchPlaceholder: String
+    val sqliteShowSchema: String
+    val sqliteExportCsv: String
+    fun sqliteCsvExported(path: String): String
+    val sqliteCellDetail: String
+    val multiDevicePushTab: String
+    val multiDeviceRemoteDestLabel: String
+    val multiDeviceChooseFileAndPush: String
+    val multiDeviceChooseFolderAndPush: String
+    fun logcatExportedInline(path: String): String
 }

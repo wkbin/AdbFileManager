@@ -88,7 +88,7 @@ object VersionChecker {
                 val response = client.newCall(request).execute()
 
                 if (response.isSuccessful) {
-                    val responseBody = response.body?.string() ?: return@withContext null
+                    val responseBody = response.body.string()
                     val release = json.decodeFromString<GitHubRelease>(responseBody)
                     val latestVersion = release.tag_name.removePrefix("v")
 

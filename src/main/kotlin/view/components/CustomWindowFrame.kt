@@ -5,6 +5,7 @@ import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.DarkTheme
 import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.Edit
 import io.github.composefluent.icons.regular.Info
 import io.github.composefluent.icons.regular.Phone
 import io.github.composefluent.icons.regular.PlugConnected
@@ -33,6 +34,7 @@ import androidx.compose.ui.window.FrameWindowScope
 import org.jetbrains.compose.resources.painterResource
 import top.wkbin.filemanager.generated.resources.Res
 import top.wkbin.filemanager.generated.resources.app_logo
+import model.AppSettings
 import model.Language
 import model.StringsManager
 import data.remote.adb.AdbDevice
@@ -49,11 +51,14 @@ fun FrameWindowScope.CustomWindowFrame(
     onConnect: (device: AdbDevice) -> Unit,
     onTerminalClick: () -> Unit,
     onSettingsClick: () -> Unit = {},
+    onMultiDeviceClick: (() -> Unit)? = null,
     onCloseRequest: () -> Unit,
     content: @Composable () -> Unit
 ) {
     // 关于对话框状态
     var showAboutDialog by remember { mutableStateOf(false) }
+    var aliasVersion by remember { mutableStateOf(0) }
+    var renamingDevice by remember { mutableStateOf<AdbDevice?>(null) }
     val strings by StringsManager.strings.collectAsState()
 
     Surface(
@@ -89,8 +94,11 @@ fun FrameWindowScope.CustomWindowFrame(
                         Spacer(modifier = Modifier.width(12.dp))
 
                         // 应用标题
+                        val deviceLabel = remember(currentDevice, aliasVersion) {
+                            currentDevice?.let { it.displayName(AppSettings.deviceAlias(it.deviceId)) }
+                        } ?: strings.deviceNotConnected
                         Text(
-                            text = "$title - ${currentDevice?.deviceId ?: strings.deviceNotConnected}",
+                            text = "$title - $deviceLabel",
                             style = FluentTheme.typography.bodyStrong.copy(
                                 fontWeight = FontWeight.SemiBold
                             ),
@@ -107,7 +115,14 @@ fun FrameWindowScope.CustomWindowFrame(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        DeviceMenuView(currentDevice, devices, onConnect)
+                        DeviceMenuView(
+                            currentDevice = currentDevice,
+                            devices = devices,
+                            aliasVersion = aliasVersion,
+                            onConnect = onConnect,
+                            onRenameDevice = { renamingDevice = it },
+                            onMultiDeviceClick = onMultiDeviceClick
+                        )
 
                         Spacer(modifier = Modifier.width(4.dp))
                         IconButton(
@@ -206,6 +221,48 @@ fun FrameWindowScope.CustomWindowFrame(
                 // 关于对话框
                 AboutDialog(
                     onDismiss = { showAboutDialog = false }
+                )
+            }
+
+            renamingDevice?.let { targetDevice ->
+                var aliasDraft by remember(targetDevice) {
+                    mutableStateOf(AppSettings.deviceAlias(targetDevice.deviceId))
+                }
+                AlertDialog(
+                    onDismissRequest = { renamingDevice = null },
+                    title = { Text(strings.deviceRenameAlias) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = targetDevice.modelName.ifBlank { targetDevice.deviceId },
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.text.secondary
+                            )
+                            OutlinedTextField(
+                                value = aliasDraft,
+                                onValueChange = { aliasDraft = it },
+                                singleLine = true,
+                                placeholder = { Text(strings.deviceAliasPlaceholder) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                AppSettings.setDeviceAlias(targetDevice.deviceId, aliasDraft)
+                                aliasVersion++
+                                renamingDevice = null
+                            }
+                        ) {
+                            Text(strings.commonConfirm)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { renamingDevice = null }) {
+                            Text(strings.fileCancel)
+                        }
+                    }
                 )
             }
         }
@@ -379,7 +436,10 @@ private fun LanguageSwitchButton() {
 private fun DeviceMenuView(
     currentDevice: AdbDevice?,
     devices: List<AdbDevice>,
+    aliasVersion: Int,
     onConnect: (device: AdbDevice) -> Unit,
+    onRenameDevice: (device: AdbDevice) -> Unit,
+    onMultiDeviceClick: (() -> Unit)? = null
 ) {
     val strings by StringsManager.strings.collectAsState()
     Box {
@@ -398,8 +458,32 @@ private fun DeviceMenuView(
             onDismissRequest = { showDevicesMenu = false }
         ) {
             devices.forEach { device ->
+                val label = remember(device, aliasVersion) {
+                    device.displayName(AppSettings.deviceAlias(device.deviceId))
+                }
                 DropdownMenuItem(
-                    text = { Text(device.deviceId) },
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(label, modifier = Modifier.weight(1f, fill = false))
+                            IconButton(
+                                onClick = {
+                                    showDevicesMenu = false
+                                    onRenameDevice(device)
+                                },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Regular.Edit,
+                                    contentDescription = strings.deviceRenameAlias,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = FluentTheme.colors.text.text.secondary
+                                )
+                            }
+                        }
+                    },
                     onClick = {
                         onConnect.invoke(device)
                         showDevicesMenu = false
@@ -419,6 +503,22 @@ private fun DeviceMenuView(
                             )
                         }
                     } else null
+                )
+            }
+            if (onMultiDeviceClick != null && devices.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(
+                    text = { Text(strings.multiDeviceBroadcast) },
+                    onClick = {
+                        showDevicesMenu = false
+                        onMultiDeviceClick()
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Regular.PlugConnected,
+                            contentDescription = null
+                        )
+                    }
                 )
             }
         }
