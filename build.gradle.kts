@@ -79,7 +79,7 @@ compose.desktop {
                 System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "AdbFileManager-win"
                 else -> "AdbFileManager"
             }
-            packageVersion = "3.2.0"
+            packageVersion = "3.3.0"
             description = "FileManager For Desktop"
             copyright = "Copyright 2023 Kebin Wang. All rights reserved."
             vendor = "Kebin Wang"

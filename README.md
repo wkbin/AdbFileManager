@@ -6,7 +6,7 @@ A desktop file manager for browsing and managing Android devices through ADB, bu
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
 ![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.2.0-orange.svg)
+![Version](https://img.shields.io/badge/version-v3.3.0-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
 
 ## Highlights
@@ -28,7 +28,7 @@ A desktop file manager for browsing and managing Android devices through ADB, bu
 
 ## Recent changes
 
-Version **3.2.0** moves the desktop interface to Compose Fluent UI, refines dialog sizing and scrolling, improves long-filename and multiline-input layouts, and adds an experimental Kadb wireless backend. GitHub Actions can package all three desktop platforms when a release is published.
+Version **3.3.0** moves the desktop interface to Compose Fluent UI, refines dialog sizing and scrolling, improves long-filename and multiline-input layouts, and adds an experimental Kadb wireless backend. GitHub Actions can package all three desktop platforms when a release is published.
 
 ### Changes introduced in v3.1.0
 

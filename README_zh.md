@@ -6,7 +6,7 @@
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
 ![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.2.0-orange.svg)
+![Version](https://img.shields.io/badge/version-v3.3.0-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
 
 ## 主要功能
@@ -28,7 +28,7 @@
 
 ## 近期更新
 
-**3.2.0** 采用 Compose Fluent UI，统一弹窗尺寸与滚动行为，完善长文件名和多行输入布局，并加入实验性的 Kadb 无线后端。发布 GitHub Release 时，可通过 GitHub Actions 自动打包三个桌面平台。
+**3.3.0** 采用 Compose Fluent UI，统一弹窗尺寸与滚动行为，完善长文件名和多行输入布局，并加入实验性的 Kadb 无线后端。发布 GitHub Release 时，可通过 GitHub Actions 自动打包三个桌面平台。
 
 ### v3.1.0 引入的变化
 
