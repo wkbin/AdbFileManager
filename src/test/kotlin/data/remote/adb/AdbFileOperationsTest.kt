@@ -293,6 +293,82 @@ class AdbFileOperationsTest {
         Unit
     }
 
+    @Test
+    fun `loadFiles uses find with hidden toggle and elevated wrappers`() = runBlocking {
+        val adb = RecordingAdb()
+        val operations = AdbFileOperations(
+            adb = adb,
+            currentDeviceProvider = { device },
+            windowsPushWorkaroundEnabled = false
+        )
+
+        operations.loadFiles("sdcard", showHiddenFiles = false)
+        operations.loadFiles("data/data/com.demo", showHiddenFiles = true, accessMode = model.RemoteAccessMode.ROOT_SU)
+        operations.loadFiles("shared_prefs", showHiddenFiles = true, accessMode = model.RemoteAccessMode.RUN_AS, runAsPackage = "com.demo")
+
+        assertTrue(adb.shellCalls[0].args.contains("'.*'"))
+        assertEquals("su", adb.shellCalls[1].args[0])
+        assertEquals("run-as", adb.shellCalls[2].args[0])
+        assertEquals("'com.demo'", adb.shellCalls[2].args[1])
+    }
+
+    @Test
+    fun `installed packages supports system disabled and all filters plus setAppEnabled`() = runBlocking {
+        val adb = RecordingAdb().apply {
+            shellResponse = { args ->
+                when (args.firstOrNull()) {
+                    "am" -> listOf("0")
+                    "pm" -> listOf("package:com.sys.app")
+                    else -> emptyList()
+                }
+            }
+        }
+        val operations = AdbFileOperations(
+            adb = adb,
+            currentDeviceProvider = { device },
+            windowsPushWorkaroundEnabled = false
+        )
+
+        operations.getInstalledPackages(model.AppListFilter.SYSTEM)
+        operations.getInstalledPackages(model.AppListFilter.DISABLED)
+        operations.getInstalledPackages(model.AppListFilter.ALL)
+        operations.setAppEnabled("com.sys.app", enabled = false)
+        operations.setAppEnabled("com.sys.app", enabled = true)
+
+        assertEquals(listOf("pm", "list", "packages", "-s", "--user", "0"), adb.shellCalls[1].args)
+        assertEquals(listOf("pm", "list", "packages", "-d", "--user", "0"), adb.shellCalls[3].args)
+        assertEquals(listOf("pm", "list", "packages", "--user", "0"), adb.shellCalls[5].args)
+        assertEquals(listOf("pm", "disable-user", "'com.sys.app'"), adb.shellCalls[6].args)
+        assertEquals(listOf("pm", "enable", "'com.sys.app'"), adb.shellCalls[7].args)
+    }
+
+    @Test
+    fun `pushDirectoryWithProgress uploads all files and emits cumulative byte progress`() = runBlocking {
+        val root = createTempDirectory("afm-dir-push-test").toFile()
+        try {
+            val sub = File(root, "sub").apply { mkdirs() }
+            File(root, "one.txt").writeText("1234")
+            File(sub, "two.txt").writeText("567890")
+
+            val adb = RecordingAdb()
+            val operations = AdbFileOperations(
+                adb = adb,
+                currentDeviceProvider = { device },
+                windowsPushWorkaroundEnabled = false
+            )
+            val progressEvents = mutableListOf<Triple<String, Long, Long>>()
+            operations.pushDirectoryWithProgress(root, "sdcard/dest") { name, done, total, _, _ ->
+                progressEvents += Triple(name, done, total)
+            }
+
+            assertEquals(2, adb.pushes.size)
+            assertEquals(10L, progressEvents.last().second)
+            assertEquals(10L, progressEvents.last().third)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private data class PushCall(val localPath: String, val remotePath: String, val content: String)
     private data class ShellCall(val args: List<String>, val throwOnError: Boolean)
 

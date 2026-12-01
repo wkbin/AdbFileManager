@@ -231,4 +231,157 @@ interface Strings {
     val transferComplete: String
     fun transferProgress(bytesTransferred: Long, totalBytes: Long): String
     fun transferInProgress(percent: Int): String
+    fun transferQueuePending(count: Int): String
+    fun transferQueueSummary(total: Int, failed: Int): String
+    fun transferQueueTitle(total: Int): String
+    val transferQueueClear: String
+    val transferStatusQueued: String
+    val transferStatusFailed: String
+    val transferStatusCancelled: String
+    val transferRetry: String
+
+    // Common & Selection
+    val commonRefresh: String
+    val commonMultiSelect: String
+    val commonExitMultiSelect: String
+    fun commonSelectedCount(count: Int): String
+    val commonSelectAll: String
+    val commonDeselectAll: String
+    val commonExport: String
+    val commonExit: String
+    val commonMoreActions: String
+    val commonClear: String
+    val commonConfirm: String
+    val commonPreviewImage: String
+    val commonPreviewArchive: String
+    val commonOpenWithSystem: String
+    val commonOpenInExplorer: String
+    val batchDeleteTitle: String
+    fun batchDeleteMessage(count: Int): String
+
+    // Local Pane
+    val localDisks: String
+    val localOpenPath: String
+    val localSearchPlaceholder: String
+    val localQuickFolders: String
+    val localHome: String
+    val localDesktop: String
+    val localDownloads: String
+    val localDocuments: String
+    val localSort: String
+
+    // Settings
+    val settingsTitle: String
+    val settingsAdbSection: String
+    val settingsAdbSectionDesc: String
+    fun settingsAdbBundledDesc(path: String): String
+    val settingsAdbCustomDesc: String
+    val settingsAdbSystemDesc: String
+    val settingsAdbCustomLabel: String
+    val settingsAdbCustomPlaceholder: String
+    val settingsBrowse: String
+    val settingsTestAdb: String
+    val settingsTestPassed: String
+    val settingsTestFailed: String
+    val settingsGeneralSection: String
+    val settingsDefaultExportDir: String
+    val settingsChange: String
+    val settingsShowHidden: String
+    val settingsShowHiddenDesc: String
+    val settingsDefaultSort: String
+    val settingsDefaultSortDesc: String
+    val settingsScrcpySection: String
+    val settingsScrcpyDesc: String
+    val settingsScrcpyBitrate: String
+    val settingsScrcpyMaxFps: String
+    val settingsScrcpyTurnOff: String
+    val settingsScrcpyStayAwake: String
+    val settingsScrcpyCustomPath: String
+    val settingsScrcpyRedownload: String
+    val settingsResetDefaults: String
+    val settingsSave: String
+    val adbModeBundled: String
+    val adbModeCustom: String
+    val adbModeSystem: String
+
+    // App Manager & APK Inspector
+    val appManagerTitle: String
+    val appManagerSearch: String
+    val appManagerEmpty: String
+    val appManagerNoMatch: String
+    val appManagerLoadingInfo: String
+    val appManagerFilterThirdParty: String
+    val appManagerFilterSystem: String
+    val appManagerFilterDisabled: String
+    val appManagerFilterAll: String
+    val appManagerInstallApk: String
+    val appManagerBatchBackup: String
+    val appManagerBatchUninstall: String
+    val appManagerLaunch: String
+    val appManagerBackupApk: String
+    val appManagerForceStop: String
+    val appManagerClearData: String
+    val appManagerFreeze: String
+    val appManagerUnfreeze: String
+    val appManagerUninstall: String
+    fun appManagerUninstallConfirm(label: String, packageName: String): String
+    fun appManagerClearDataConfirm(label: String): String
+    val apkInspectTitle: String
+    val apkPackageName: String
+    val apkVersion: String
+    val apkSdk: String
+    val apkPermissions: String
+    val apkInstallNow: String
+
+    // Access Mode & Quick Paths
+    val accessModeStandard: String
+    val accessModeRoot: String
+    val accessModeRunAs: String
+    val runAsPackageLabel: String
+    val quickPathsTitle: String
+    val navForward: String
+
+    // Logcat, Screen Record, Clipboard
+    val logcatTitle: String
+    val logcatFilterPlaceholder: String
+    val logcatPause: String
+    val logcatResume: String
+    val logcatExport: String
+    val screenRecordStart: String
+    val screenRecordStop: String
+    fun screenRecordSaved(name: String): String
+    val clipboardTitle: String
+    val clipboardPrompt: String
+    val clipboardPlaceholder: String
+    val clipboardSend: String
+    val clipboardRead: String
+    val clipboardReadUnavailable: String
+
+    // Editor & Archive Preview
+    val editorLargeFileTitle: String
+    fun editorLargeFileMessage(size: String): String
+    val editorOpenTruncated: String
+    val editorFormatCode: String
+    fun editorFormatFailed(error: String): String
+    val editorGoToLine: String
+    val editorLineNumberLabel: String
+    fun archiveTitle(name: String): String
+    fun archiveEntryCount(count: Int): String
+    val archiveExtractFile: String
+
+    // Device Info & Search
+    val deviceInfoTitle: String
+    val deviceInfoSpecs: String
+    val deviceInfoPower: String
+    val rebootNormal: String
+    val rebootRecovery: String
+    val rebootBootloader: String
+    val searchScopeCurrent: String
+    val searchScopeRecursive: String
+    val searchFilterAll: String
+    fun searchResultCount(count: Int): String
+    val searchEmptyPrompt: String
+    val searchRecursiveRunning: String
+    val searchNoMatches: String
+    val sortNameZA: String
 }

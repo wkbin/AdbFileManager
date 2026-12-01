@@ -1,14 +1,19 @@
 package view.intent
 
+import model.AppListFilter
 import model.Bookmark
 import model.FileItem
+import model.RemoteAccessMode
 import model.SortType
 import java.io.File
 
 sealed class FileManagerIntent {
     data class ResetDirectory(val path: String) : FileManagerIntent()
     object NavigateUp : FileManagerIntent()
+    object NavigateBackHistory : FileManagerIntent()
+    object NavigateForwardHistory : FileManagerIntent()
     data class NavigateToPathIndex(val index: Int) : FileManagerIntent()
+    data class SetAccessMode(val mode: RemoteAccessMode, val runAsPackage: String = "") : FileManagerIntent()
     object LoadFiles : FileManagerIntent()
     data class ImportFiles(val files: List<File>) : FileManagerIntent()
     data class DeleteFile(val fileName: String) : FileManagerIntent()
@@ -23,6 +28,9 @@ sealed class FileManagerIntent {
     ) : FileManagerIntent()
     data class LoadFileContent(val fileName: String, val useDetectedEncoding: Boolean = true) :
         FileManagerIntent()
+    data class OpenTruncatedLargeFile(val fileName: String) : FileManagerIntent()
+    object DismissLargeFilePrompt : FileManagerIntent()
+    data class OpenWithSystemApp(val fileName: String) : FileManagerIntent()
 
     data class SaveFile(val newContent: String) : FileManagerIntent()
     object CloseEditor : FileManagerIntent()
@@ -75,12 +83,20 @@ sealed class FileManagerIntent {
     // App management
     object ShowAppManager : FileManagerIntent()
     object DismissAppManager : FileManagerIntent()
+    data class ChangeAppListFilter(val filter: AppListFilter) : FileManagerIntent()
     data class LoadAppDetails(val packageName: String) : FileManagerIntent()
     data class UninstallApp(val packageName: String) : FileManagerIntent()
+    data class BatchUninstallApps(val packageNames: List<String>) : FileManagerIntent()
     data class BackupApk(val packageName: String, val destinationPath: String) : FileManagerIntent()
+    data class BatchBackupApks(val packageNames: List<String>, val destinationDirectory: String) : FileManagerIntent()
     data class LaunchApp(val packageName: String) : FileManagerIntent()
     data class ForceStopApp(val packageName: String) : FileManagerIntent()
     data class ClearAppData(val packageName: String) : FileManagerIntent()
+    data class SetAppEnabled(val packageName: String, val enabled: Boolean) : FileManagerIntent()
+    data class InspectLocalApk(val file: File) : FileManagerIntent()
+    data class InspectRemoteApk(val fileName: String) : FileManagerIntent()
+    object DismissApkPreview : FileManagerIntent()
+    data class InstallLocalApk(val file: File) : FileManagerIntent()
 
     // Device info & reboot
     object ShowDeviceInfo : FileManagerIntent()
@@ -88,19 +104,32 @@ sealed class FileManagerIntent {
     object RefreshDeviceInfo : FileManagerIntent()
     data class RebootDevice(val mode: model.RebootMode) : FileManagerIntent()
 
-    // Screenshot
+    // Screenshot & Screen Record & Logcat
     object TakeScreenshot : FileManagerIntent()
+    object ToggleScreenRecord : FileManagerIntent()
+    object ShowLogcat : FileManagerIntent()
+    object DismissLogcat : FileManagerIntent()
 
     // Clipboard
     object ShowClipboardDialog : FileManagerIntent()
     object DismissClipboardDialog : FileManagerIntent()
     data class PushClipboard(val text: String) : FileManagerIntent()
+    object ReadClipboard : FileManagerIntent()
 
     object ClearHighlightedFile : FileManagerIntent()
 
-    // Image preview
+    // Image & Archive preview
     data class PreviewImage(val fileName: String) : FileManagerIntent()
     object DismissImagePreview : FileManagerIntent()
+    data class PreviewArchive(val fileName: String) : FileManagerIntent()
+    object DismissArchivePreview : FileManagerIntent()
+    data class ExtractArchiveEntry(val entryName: String) : FileManagerIntent()
+
+    // Transfer queue
+    data class CancelTransferTask(val taskId: String) : FileManagerIntent()
+    data class RetryTransferTask(val taskId: String) : FileManagerIntent()
+    object ClearFinishedTransfers : FileManagerIntent()
+    object ToggleTransferQueueExpanded : FileManagerIntent()
 
     // Search
     object ShowSearchDialog : FileManagerIntent()

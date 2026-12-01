@@ -1,30 +1,31 @@
 package view.components
 
-import org.jetbrains.skia.Image as SkiaImage
-
-import io.github.composefluent.icons.Icons
-import io.github.composefluent.icons.regular.Apps
-import io.github.composefluent.icons.regular.ArrowDownload
-import io.github.composefluent.icons.regular.Broom
-import io.github.composefluent.icons.regular.Delete
-import io.github.composefluent.icons.regular.Dismiss
-import io.github.composefluent.icons.regular.MoreVertical
-import io.github.composefluent.icons.regular.Play
-import io.github.composefluent.icons.regular.Search
-import io.github.composefluent.icons.regular.Stop
-
-import io.github.composefluent.FluentTheme
-import io.github.composefluent.component.Text
-import io.github.composefluent.component.Icon
-import view.fluent.*
-
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -32,7 +33,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.composefluent.FluentTheme
+import io.github.composefluent.component.Icon
+import io.github.composefluent.component.Text
+import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.Add
+import io.github.composefluent.icons.regular.Apps
+import io.github.composefluent.icons.regular.ArrowDownload
+import io.github.composefluent.icons.regular.Broom
+import io.github.composefluent.icons.regular.CheckboxChecked
+import io.github.composefluent.icons.regular.Delete
+import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.LockClosed
+import io.github.composefluent.icons.regular.MoreVertical
+import io.github.composefluent.icons.regular.Play
+import io.github.composefluent.icons.regular.Search
+import io.github.composefluent.icons.regular.SelectAllOff
+import io.github.composefluent.icons.regular.Stop
 import model.AppInfo
+import model.AppListFilter
+import model.AppSettings
+import model.Strings
+import model.StringsManager
+import model.formatBytes
+import org.jetbrains.skia.Image as SkiaImage
+import utils.ApkInspector
+import view.components.dnd.adbDndTarget
+import view.fluent.AlertDialog
+import view.fluent.Button
+import view.fluent.ButtonDefaults
+import view.fluent.Checkbox
+import view.fluent.CircularProgressIndicator
+import view.fluent.DialogSurface
+import view.fluent.DropdownMenu
+import view.fluent.DropdownMenuItem
+import view.fluent.FilterChip
+import view.fluent.HorizontalDivider
+import view.fluent.IconButton
+import view.fluent.OutlinedButton
+import view.fluent.OutlinedTextField
+import view.fluent.ScrollableList
+import view.fluent.Surface
+import view.fluent.TextButton
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -42,19 +84,29 @@ fun AppManagerDialog(
     visible: Boolean,
     appList: List<AppInfo>,
     isLoading: Boolean,
+    currentFilter: AppListFilter = AppListFilter.THIRD_PARTY,
+    onFilterChange: (AppListFilter) -> Unit = {},
     onRequestDetails: (packageName: String) -> Unit,
     onDismiss: () -> Unit,
     onUninstall: (packageName: String) -> Unit,
+    onBatchUninstall: (packageNames: List<String>) -> Unit = {},
     onBackup: (packageName: String, destinationPath: String) -> Unit,
+    onBatchBackup: (packageNames: List<String>, destinationDirectory: String) -> Unit = { _, _ -> },
     onLaunch: (packageName: String) -> Unit = {},
     onForceStop: (packageName: String) -> Unit = {},
-    onClearData: (packageName: String) -> Unit = {}
+    onClearData: (packageName: String) -> Unit = {},
+    onSetEnabled: (packageName: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onInspectLocalApk: (File) -> Unit = {}
 ) {
     if (!visible) return
 
+    val strings by StringsManager.strings.collectAsState()
     var query by remember { mutableStateOf("") }
     var pendingUninstall by remember { mutableStateOf<AppInfo?>(null) }
     var pendingClearData by remember { mutableStateOf<AppInfo?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedPackages by remember(currentFilter) { mutableStateOf(emptySet<String>()) }
+    var confirmBatchUninstall by remember { mutableStateOf(false) }
 
     val filteredApps = remember(appList, query) {
         val normalizedQuery = query.trim()
@@ -69,13 +121,23 @@ fun AppManagerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         DialogSurface(
-            modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth().heightIn(max = 760.dp).fillMaxHeight(0.9f),
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 980.dp)
+                .fillMaxWidth()
+                .heightIn(max = 780.dp)
+                .fillMaxHeight(0.9f)
+                .adbDndTarget { files ->
+                    val apk = files.firstOrNull { ApkInspector.isApkPackageFile(it) }
+                    if (apk != null) onInspectLocalApk(apk)
+                },
             shape = FluentTheme.shapes.overlay
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         Icons.Regular.Apps,
@@ -83,25 +145,92 @@ fun AppManagerDialog(
                         tint = FluentTheme.colors.text.accent.primary,
                         modifier = Modifier.size(24.dp)
                     )
-                    Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "应用管理",
+                        text = strings.appManagerTitle,
                         style = FluentTheme.typography.subtitle,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.weight(1f))
+                    OutlinedButton(onClick = {
+                        chooseLocalApkFile()?.let(onInspectLocalApk)
+                    }) {
+                        Icon(Icons.Regular.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.appManagerInstallApk)
+                    }
+                    OutlinedButton(onClick = {
+                        selectionMode = !selectionMode
+                        if (!selectionMode) selectedPackages = emptySet()
+                    }) {
+                        Icon(
+                            if (selectionMode) Icons.Regular.SelectAllOff else Icons.Regular.CheckboxChecked,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (selectionMode) strings.commonExitMultiSelect else strings.commonMultiSelect)
+                    }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Regular.Dismiss, contentDescription = "关闭")
+                        Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = currentFilter == AppListFilter.THIRD_PARTY,
+                        onClick = { onFilterChange(AppListFilter.THIRD_PARTY) },
+                        label = { Text(strings.appManagerFilterThirdParty) }
+                    )
+                    FilterChip(
+                        selected = currentFilter == AppListFilter.SYSTEM,
+                        onClick = { onFilterChange(AppListFilter.SYSTEM) },
+                        label = { Text(strings.appManagerFilterSystem) }
+                    )
+                    FilterChip(
+                        selected = currentFilter == AppListFilter.DISABLED,
+                        onClick = { onFilterChange(AppListFilter.DISABLED) },
+                        label = { Text(strings.appManagerFilterDisabled) }
+                    )
+                    FilterChip(
+                        selected = currentFilter == AppListFilter.ALL,
+                        onClick = { onFilterChange(AppListFilter.ALL) },
+                        label = { Text(strings.appManagerFilterAll) }
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (selectionMode) {
+                        Text(strings.commonSelectedCount(selectedPackages.size), style = FluentTheme.typography.caption)
+                        OutlinedButton(
+                            enabled = selectedPackages.isNotEmpty(),
+                            onClick = {
+                                chooseApkBatchDirectory()?.let { dir ->
+                                    onBatchBackup(selectedPackages.toList(), dir)
+                                }
+                            }
+                        ) {
+                            Text(strings.appManagerBatchBackup)
+                        }
+                        Button(
+                            enabled = selectedPackages.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical),
+                            onClick = { confirmBatchUninstall = true }
+                        ) {
+                            Text(strings.appManagerBatchUninstall)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("搜索应用名称或包名") },
+                    label = { Text(strings.appManagerSearch) },
                     leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null) }
                 )
                 Spacer(Modifier.height(12.dp))
@@ -119,7 +248,7 @@ fun AppManagerDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (query.isBlank()) "未找到已安装的第三方应用" else "没有匹配的应用",
+                            text = if (query.isBlank()) strings.appManagerEmpty else strings.appManagerNoMatch,
                             color = FluentTheme.colors.text.text.secondary
                         )
                     }
@@ -128,10 +257,21 @@ fun AppManagerDialog(
                         items(filteredApps, key = { it.packageName }) { app ->
                             AppRow(
                                 app = app,
+                                strings = strings,
+                                selectionMode = selectionMode,
+                                isSelected = app.packageName in selectedPackages,
+                                onToggleSelect = {
+                                    selectedPackages = if (app.packageName in selectedPackages) {
+                                        selectedPackages - app.packageName
+                                    } else {
+                                        selectedPackages + app.packageName
+                                    }
+                                },
                                 onRequestDetails = { onRequestDetails(app.packageName) },
                                 onLaunch = { onLaunch(app.packageName) },
                                 onForceStop = { onForceStop(app.packageName) },
                                 onClearData = { pendingClearData = app },
+                                onToggleEnabled = { onSetEnabled(app.packageName, !app.isEnabled) },
                                 onBackup = {
                                     chooseApkDestination(app)?.let { destination ->
                                         onBackup(app.packageName, destination)
@@ -152,7 +292,7 @@ fun AppManagerDialog(
                     ) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("正在读取应用信息…", style = FluentTheme.typography.caption)
+                        Text(strings.appManagerLoadingInfo, style = FluentTheme.typography.caption)
                     }
                 }
             }
@@ -162,8 +302,8 @@ fun AppManagerDialog(
     pendingUninstall?.let { app ->
         AlertDialog(
             onDismissRequest = { pendingUninstall = null },
-            title = { Text("卸载应用") },
-            text = { Text("确定要卸载 ${app.label}\n(${app.packageName}) 吗？") },
+            title = { Text(strings.appManagerUninstall) },
+            text = { Text(strings.appManagerUninstallConfirm(app.label, app.packageName)) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical),
@@ -172,10 +312,10 @@ fun AppManagerDialog(
                         pendingUninstall = null
                         if (target != null) onUninstall(target)
                     }
-                ) { Text("卸载") }
+                ) { Text(strings.appManagerUninstall) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingUninstall = null }) { Text("取消") }
+                TextButton(onClick = { pendingUninstall = null }) { Text(strings.fileCancel) }
             }
         )
     }
@@ -183,8 +323,8 @@ fun AppManagerDialog(
     pendingClearData?.let { app ->
         AlertDialog(
             onDismissRequest = { pendingClearData = null },
-            title = { Text("清除应用数据") },
-            text = { Text("确定要清除 ${app.label} 的全部数据与缓存吗？此操作不可逆。") },
+            title = { Text(strings.appManagerClearData) },
+            text = { Text(strings.appManagerClearDataConfirm(app.label)) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical),
@@ -193,10 +333,32 @@ fun AppManagerDialog(
                         pendingClearData = null
                         if (target != null) onClearData(target)
                     }
-                ) { Text("清除数据") }
+                ) { Text(strings.appManagerClearData) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingClearData = null }) { Text("取消") }
+                TextButton(onClick = { pendingClearData = null }) { Text(strings.fileCancel) }
+            }
+        )
+    }
+
+    if (confirmBatchUninstall) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchUninstall = false },
+            title = { Text(strings.appManagerBatchUninstall) },
+            text = { Text(strings.batchDeleteMessage(selectedPackages.size)) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical),
+                    onClick = {
+                        val targets = selectedPackages.toList()
+                        confirmBatchUninstall = false
+                        selectedPackages = emptySet()
+                        onBatchUninstall(targets)
+                    }
+                ) { Text(strings.appManagerBatchUninstall) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchUninstall = false }) { Text(strings.fileCancel) }
             }
         )
     }
@@ -205,10 +367,15 @@ fun AppManagerDialog(
 @Composable
 private fun AppRow(
     app: AppInfo,
+    strings: Strings,
+    selectionMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
     onRequestDetails: () -> Unit,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
     onClearData: () -> Unit,
+    onToggleEnabled: () -> Unit,
     onBackup: () -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -227,6 +394,10 @@ private fun AppRow(
         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selectionMode) {
+            Checkbox(checked = isSelected, onCheckedChange = { onToggleSelect() })
+            Spacer(Modifier.width(8.dp))
+        }
         Surface(
             modifier = Modifier.size(44.dp).clip(FluentTheme.shapes.control),
             color = FluentTheme.colors.subtleFill.secondary,
@@ -253,15 +424,35 @@ private fun AppRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = app.label,
-                style = FluentTheme.typography.bodyStrong,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (app.label != app.packageName) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = app.packageName,
+                    text = app.label,
+                    style = FluentTheme.typography.bodyStrong,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!app.isEnabled) {
+                    Surface(
+                        shape = FluentTheme.shapes.control,
+                        color = FluentTheme.colors.system.criticalBackground
+                    ) {
+                        Text(
+                            text = strings.appManagerFilterDisabled,
+                            style = FluentTheme.typography.caption,
+                            color = FluentTheme.colors.system.critical,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+            val metaParts = buildList {
+                if (app.label != app.packageName) add(app.packageName)
+                if (app.versionName.isNotEmpty()) add("v${app.versionName}")
+                if (app.apkSizeBytes > 0L) add(formatBytes(app.apkSizeBytes))
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
                     style = FluentTheme.typography.caption,
                     color = FluentTheme.colors.text.text.secondary,
                     maxLines = 1,
@@ -270,31 +461,28 @@ private fun AppRow(
             }
         }
 
-        // 启动应用
         IconButton(onClick = onLaunch) {
             Icon(
                 Icons.Regular.Play,
-                contentDescription = "运行应用",
+                contentDescription = strings.appManagerLaunch,
                 tint = FluentTheme.colors.text.accent.primary
             )
         }
 
-        // 备份 APK
         IconButton(onClick = onBackup) {
-            Icon(Icons.Regular.ArrowDownload, contentDescription = "备份 APK")
+            Icon(Icons.Regular.ArrowDownload, contentDescription = strings.appManagerBackupApk)
         }
 
-        // 更多操作
         Box {
             IconButton(onClick = { showMenu = true }) {
-                Icon(Icons.Regular.MoreVertical, contentDescription = "更多操作")
+                Icon(Icons.Regular.MoreVertical, contentDescription = strings.commonMoreActions)
             }
             DropdownMenu(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false }
             ) {
                 DropdownMenuItem(
-                    text = { Text("运行应用") },
+                    text = { Text(strings.appManagerLaunch) },
                     leadingIcon = { Icon(Icons.Regular.Play, contentDescription = null) },
                     onClick = {
                         showMenu = false
@@ -302,7 +490,7 @@ private fun AppRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("强行停止") },
+                    text = { Text(strings.appManagerForceStop) },
                     leadingIcon = { Icon(Icons.Regular.Stop, contentDescription = null) },
                     onClick = {
                         showMenu = false
@@ -310,7 +498,15 @@ private fun AppRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("清除数据与缓存") },
+                    text = { Text(if (app.isEnabled) strings.appManagerFreeze else strings.appManagerUnfreeze) },
+                    leadingIcon = { Icon(Icons.Regular.LockClosed, contentDescription = null) },
+                    onClick = {
+                        showMenu = false
+                        onToggleEnabled()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(strings.appManagerClearData) },
                     leadingIcon = { Icon(Icons.Regular.Broom, contentDescription = null) },
                     onClick = {
                         showMenu = false
@@ -318,7 +514,7 @@ private fun AppRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("导出 APK") },
+                    text = { Text(strings.appManagerBackupApk) },
                     leadingIcon = { Icon(Icons.Regular.ArrowDownload, contentDescription = null) },
                     onClick = {
                         showMenu = false
@@ -327,7 +523,7 @@ private fun AppRow(
                 )
                 HorizontalDivider()
                 DropdownMenuItem(
-                    text = { Text("卸载应用", color = FluentTheme.colors.system.critical) },
+                    text = { Text(strings.appManagerUninstall, color = FluentTheme.colors.system.critical) },
                     leadingIcon = { Icon(Icons.Regular.Delete, contentDescription = null, tint = FluentTheme.colors.system.critical) },
                     onClick = {
                         showMenu = false
@@ -341,10 +537,11 @@ private fun AppRow(
 
 private fun chooseApkDestination(app: AppInfo): String? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "保存 APK"
+        dialogTitle = "Save APK"
         dialogType = JFileChooser.SAVE_DIALOG
+        currentDirectory = AppSettings.getExportDirectory()
         fileFilter = FileNameExtensionFilter("Android package (*.apk)", "apk")
-        selectedFile = File(sanitizeFileName(app.label).ifBlank { app.packageName } + ".apk")
+        selectedFile = File(currentDirectory, sanitizeFileName(app.label).ifBlank { app.packageName } + ".apk")
     }
     if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
     val selected = chooser.selectedFile ?: return null
@@ -353,6 +550,30 @@ private fun chooseApkDestination(app: AppInfo): String? {
     } else {
         selected.absolutePath + ".apk"
     }
+}
+
+private fun chooseApkBatchDirectory(): String? {
+    val chooser = JFileChooser().apply {
+        dialogTitle = "Select Backup Directory"
+        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+        isAcceptAllFileFilterUsed = false
+        currentDirectory = AppSettings.getExportDirectory()
+    }
+    return if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+        chooser.selectedFile?.absolutePath
+    } else null
+}
+
+private fun chooseLocalApkFile(): File? {
+    val chooser = JFileChooser().apply {
+        dialogTitle = "Select APK / APKS / XAPK"
+        fileSelectionMode = JFileChooser.FILES_ONLY
+        fileFilter = FileNameExtensionFilter("Android packages (*.apk, *.apks, *.xapk)", "apk", "apks", "xapk")
+        currentDirectory = AppSettings.getExportDirectory()
+    }
+    return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+        chooser.selectedFile
+    } else null
 }
 
 private fun sanitizeFileName(value: String): String =

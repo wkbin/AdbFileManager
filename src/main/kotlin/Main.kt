@@ -29,6 +29,7 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 import org.koin.core.Koin
 import org.koin.core.context.startKoin
@@ -37,6 +38,7 @@ import model.StringsManager
 import runtime.AdbStore
 import runtime.ContextStore
 import top.wkbin.filemanager.generated.resources.Res
+import top.wkbin.filemanager.generated.resources.app_logo
 import utils.CrashHandler
 import view.MainScreen
 import view.theme.AdbFileManagerTheme
@@ -56,6 +58,7 @@ fun main() {
 
     try {
         StringsManager.init()
+        view.theme.ThemeState.init()
 
         val adbStore = AdbStore(ContextStore().fileDir)
         val koin = startKoin {
@@ -96,6 +99,7 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
     // 主应用程序窗口
     Window(
         title = StringsManager.strings.value.appTitle,
+        icon = painterResource(Res.drawable.app_logo),
         state = rememberWindowState(
             position = WindowPosition(Alignment.Center),
             width = initialWindowSize.width.dp,

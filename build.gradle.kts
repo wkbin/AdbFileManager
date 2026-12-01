@@ -99,12 +99,14 @@ compose.desktop {
             macOS {
                 // macOS 特定配置
                 packageName = "AdbFileManager-mac"
+                iconFile.set(project.file("packaging/icons/app_logo.icns"))
                 // 不设置 dmgPackageVersion，避免重复添加版本号
             }
 
             windows {
                 // Windows 特定配置
                 // 不设置 msiPackageVersion，避免重复添加版本号
+                iconFile.set(project.file("packaging/icons/app_logo.ico"))
                 shortcut = true
                 menu = true
                 dirChooser = true
@@ -114,6 +116,7 @@ compose.desktop {
             linux {
                 // Linux 特定配置
                 packageName = "adbfilemanager-linux"
+                iconFile.set(project.file("packaging/icons/app_logo.png"))
                 // 不设置 debPackageVersion，避免重复添加版本号
             }
         }

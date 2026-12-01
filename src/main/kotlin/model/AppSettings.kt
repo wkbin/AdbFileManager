@@ -18,6 +18,10 @@ object AppSettings {
     private const val KEY_DEFAULT_EXPORT_DIR = "defaultExportDir"
     private const val KEY_SHOW_HIDDEN_FILES = "showHiddenFiles"
     private const val KEY_DEFAULT_SORT_TYPE = "defaultSortType"
+    private const val KEY_THEME_MODE = "themeMode"
+    private const val KEY_LANGUAGE_CODE = "languageCode"
+    private const val KEY_LAST_LOCAL_DIR = "lastLocalDir"
+    private const val KEY_LAST_REMOTE_DIR = "lastRemoteDir"
     // Scrcpy settings
     private const val KEY_SCRCPY_MAX_FPS = "scrcpyMaxFps"
     private const val KEY_SCRCPY_BITRATE = "scrcpyBitrate"
@@ -79,6 +83,41 @@ object AppSettings {
         set(value) {
             runCatching { preferences.put(KEY_DEFAULT_SORT_TYPE, value.name) }
         }
+
+    /** Theme preference: "system", "light", or "dark" */
+    var themeMode: String
+        get() = runCatching { preferences.get(KEY_THEME_MODE, "system") }.getOrDefault("system")
+        set(value) {
+            runCatching { preferences.put(KEY_THEME_MODE, value) }
+        }
+
+    /** Language preference: "auto", "zh", or "en" */
+    var languageCode: String
+        get() = runCatching { preferences.get(KEY_LANGUAGE_CODE, "auto") }.getOrDefault("auto")
+        set(value) {
+            runCatching { preferences.put(KEY_LANGUAGE_CODE, value) }
+        }
+
+    /** Last visited local directory path */
+    var lastLocalDir: String
+        get() = runCatching { preferences.get(KEY_LAST_LOCAL_DIR, "") }.getOrDefault("")
+        set(value) {
+            runCatching { preferences.put(KEY_LAST_LOCAL_DIR, value) }
+        }
+
+    /** Last visited remote Android directory path */
+    var lastRemoteDir: String
+        get() = runCatching { preferences.get(KEY_LAST_REMOTE_DIR, "") }.getOrDefault("")
+        set(value) {
+            runCatching { preferences.put(KEY_LAST_REMOTE_DIR, value) }
+        }
+
+    fun getExportDirectory(): File {
+        val configured = defaultExportDir.trim()
+        val candidate = if (configured.isNotEmpty()) File(configured) else File(System.getProperty("user.home"), "Downloads")
+        if (!candidate.exists()) candidate.mkdirs()
+        return if (candidate.isDirectory) candidate else File(System.getProperty("user.home"), "Downloads").apply { mkdirs() }
+    }
 
     fun getEffectiveAdbPath(bundledPath: String): String {
         return when (adbMode) {

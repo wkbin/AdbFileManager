@@ -2,11 +2,15 @@ package data.remote.adb
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import model.AppInfo
+import model.AppListFilter
+import model.RemoteAccessMode
 import net.dongliu.apk.parser.ApkFile
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.skiko.hostOs
@@ -27,39 +31,138 @@ class AdbFileOperations(
     private val stagingFileFactory: () -> File = { File.createTempFile(LOCAL_STAGE_PREFIX, ".tmp") },
     private val clipboardHelperLoader: suspend () -> ByteArray = { loadClipboardHelper() }
 ) {
-    suspend fun delete(filePath: String) {
+    suspend fun delete(
+        filePath: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "rm", "-rf", "--", shellQuote(absoluteRemotePath(filePath)), throwOnError = true)
+        val abs = absoluteRemotePath(filePath)
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            adb.shell(device, "rm", "-rf", "--", shellQuote(abs), throwOnError = true)
+        } else {
+            runElevated(device, "rm -rf -- ${shellQuote(abs)}", accessMode, runAsPackage, throwOnError = true)
+        }
     }
 
-    suspend fun loadFiles(directoryPath: String): List<String> {
+    suspend fun loadFiles(
+        directoryPath: String,
+        showHiddenFiles: Boolean = true,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ): List<String> {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safePath = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
-        println("Executing loadFiles for path: '$safePath'")
-
-        // ponytail: escape | as \| so the remote shell doesn't interpret it as pipe.
-        // Using cd && stat directly (no sh -c) so cd actually changes the working directory.
+        val safePath = if (directoryPath.isEmpty()) "/" else "/${directoryPath.trimStart('/')}"
         val statFormat = "%F|%A|%h|%U|%G|%s|%Y|%n|%N"
         val escapedFormat = statFormat.replace("|", "\\|")
         val targetPath = shellQuote(safePath)
-        return adb.shell(device, "cd", targetPath, "&&", "stat", "-L", "-c", escapedFormat, "*", "2>/dev/null")
+        val hiddenFilter = if (showHiddenFiles) "" else "! -name '.*'"
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            return if (hiddenFilter.isEmpty()) {
+                adb.shell(device, "cd", targetPath, "&&", "find", ".", "-maxdepth", "1", "-mindepth", "1", "-exec", "stat", "-L", "-c", escapedFormat, "{}", "+", "2>/dev/null")
+            } else {
+                adb.shell(device, "cd", targetPath, "&&", "find", ".", "-maxdepth", "1", "-mindepth", "1", "!", "-name", "'.*'", "-exec", "stat", "-L", "-c", escapedFormat, "{}", "+", "2>/dev/null")
+            }
+        }
+        val inner = "cd $targetPath && find . -maxdepth 1 -mindepth 1 $hiddenFilter -exec stat -L -c '$statFormat' {} + 2>/dev/null"
+        return runElevated(device, inner, accessMode, runAsPackage, throwOnError = false)
     }
 
-    suspend fun searchFiles(directoryPath: String, query: String, maxDepth: Int = 4): List<String> {
+    suspend fun searchFiles(
+        directoryPath: String,
+        query: String,
+        maxDepth: Int = 4,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ): List<String> {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safePath = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
+        val safePath = if (directoryPath.isEmpty()) "/" else "/${directoryPath.trimStart('/')}"
         val statFormat = "%F|%A|%h|%U|%G|%s|%Y|%n|%N"
         val escapedFormat = statFormat.replace("|", "\\|")
         val targetPath = shellQuote(safePath)
         val findPattern = "*$query*"
-        return adb.shell(
-            device,
-            "find", targetPath,
-            "-maxdepth", maxDepth.toString(),
-            "-iname", shellQuote(findPattern),
-            "-exec", "stat", "-L", "-c", escapedFormat, "{}", "+",
-            "2>/dev/null"
-        )
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            return adb.shell(
+                device,
+                "find", targetPath,
+                "-maxdepth", maxDepth.toString(),
+                "-iname", shellQuote(findPattern),
+                "-exec", "stat", "-L", "-c", escapedFormat, "{}", "+",
+                "2>/dev/null"
+            )
+        }
+        val inner = "find $targetPath -maxdepth $maxDepth -iname ${shellQuote(findPattern)} -exec stat -L -c '$statFormat' {} + 2>/dev/null"
+        return runElevated(device, inner, accessMode, runAsPackage, throwOnError = false)
+    }
+
+    suspend fun checkPermission(
+        directoryPath: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ): Boolean {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val safePath = if (directoryPath.isEmpty()) "/" else "/${directoryPath.trimStart('/')}"
+        return try {
+            val result = if (accessMode == RemoteAccessMode.STANDARD) {
+                adb.shell(device, "cd", "'$safePath'", "&&", "echo", "SUCCESS", "||", "echo", "FAILURE")
+            } else {
+                runElevated(device, "cd ${shellQuote(safePath)} && echo SUCCESS || echo FAILURE", accessMode, runAsPackage, throwOnError = false)
+            }
+            result.any { it.contains("SUCCESS") } && !result.any { it.contains("Permission denied") || it.contains("FAILURE") }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun renameFile(
+        directoryPath: String,
+        oldName: String,
+        newName: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val safePath = if (directoryPath.isEmpty()) "/" else "/${directoryPath.trimStart('/')}"
+        val oldFull = shellQuote(appendRemotePath(safePath, oldName))
+        val newFull = shellQuote(appendRemotePath(safePath, newName))
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            adb.shell(device, "mv", "--", oldFull, newFull, throwOnError = true)
+        } else {
+            runElevated(device, "mv -- $oldFull $newFull", accessMode, runAsPackage, throwOnError = true)
+        }
+    }
+
+    suspend fun createDirectory(
+        directoryPath: String,
+        dirName: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val safePath = if (directoryPath.isEmpty()) "/" else "/${directoryPath.trimStart('/')}"
+        val target = shellQuote(appendRemotePath(safePath, dirName))
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            adb.shell(device, "mkdir", "-p", "--", target, throwOnError = true)
+        } else {
+            runElevated(device, "mkdir -p -- $target", accessMode, runAsPackage, throwOnError = true)
+        }
+    }
+
+    private suspend fun runElevated(
+        device: AdbDevice,
+        innerCommand: String,
+        accessMode: RemoteAccessMode,
+        runAsPackage: String,
+        throwOnError: Boolean
+    ): List<String> {
+        return when (accessMode) {
+            RemoteAccessMode.STANDARD -> adb.shell(device, "sh", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
+            RemoteAccessMode.ROOT_SU -> adb.shell(device, "su", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
+            RemoteAccessMode.RUN_AS -> {
+                require(runAsPackage.isNotBlank()) { "请先填写调试包名 (run-as package)" }
+                adb.shell(device, "run-as", shellQuote(runAsPackage.trim()), "sh", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
+            }
+        }
     }
 
     suspend fun push(originPath: String, destinationPath: String) {
@@ -90,46 +193,120 @@ class AdbFileOperations(
         }
     }
 
-    suspend fun pull(originPath: String, destinationPath: String) {
+    suspend fun pull(
+        originPath: String,
+        destinationPath: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safeOriginPath = if (originPath.isEmpty()) "/" else "/$originPath"
-        adb.pull(device, safeOriginPath, destinationPath, throwOnError = true)
-    }
-
-    suspend fun checkPermission(directoryPath: String): Boolean {
-        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safePath = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
-        return try {
-            // ponytail: same fix as loadFiles — cd directly, not via sh -c
-            val result = adb.shell(device, "cd", "'$safePath'", "&&", "echo", "SUCCESS", "||", "echo", "FAILURE")
-            !result.any { it.contains("Permission denied") || it.contains("FAILURE") }
-        } catch (e: Exception) {
-            false
+        val safeOriginPath = if (originPath.isEmpty()) "/" else "/${originPath.trimStart('/')}"
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            adb.pull(device, safeOriginPath, destinationPath, throwOnError = true)
+            return
+        }
+        val remoteStage = "$REMOTE_STAGE_DIRECTORY/$REMOTE_STAGE_PREFIX${UUID.randomUUID()}"
+        try {
+            runElevated(device, "cp -r -- ${shellQuote(safeOriginPath)} ${shellQuote(remoteStage)} && chmod -R a+rX -- ${shellQuote(remoteStage)}", accessMode, runAsPackage, throwOnError = true)
+            adb.pull(device, remoteStage, destinationPath, throwOnError = true)
+        } finally {
+            withContext(NonCancellable) {
+                runCatching {
+                    runElevated(device, "rm -rf -- ${shellQuote(remoteStage)}", accessMode, runAsPackage, throwOnError = false)
+                    adb.shell(device, "rm", "-rf", "--", shellQuote(remoteStage), throwOnError = false)
+                }
+            }
         }
     }
 
-    suspend fun renameFile(directoryPath: String, oldName: String, newName: String) {
+    suspend fun pushDirectoryWithProgress(
+        originDir: File,
+        destinationPath: String,
+        onProgress: (currentFile: String, completedBytes: Long, totalBytes: Long, completedFiles: Int, totalFiles: Int) -> Unit
+    ) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safePath = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
-        adb.shell(
-            device,
-            "mv",
-            "--",
-            shellQuote(appendRemotePath(safePath, oldName)),
-            shellQuote(appendRemotePath(safePath, newName)),
-            throwOnError = true
-        )
+        val safeDestRoot = absoluteRemotePath(destinationPath)
+        val allFiles = withContext(Dispatchers.IO) {
+            originDir.walkTopDown().filter { it.isFile }.toList()
+        }
+        val totalFiles = allFiles.size.coerceAtLeast(1)
+        val totalBytes = allFiles.sumOf { it.length() }.coerceAtLeast(1L)
+        val createdDirs = mutableSetOf<String>()
+        var completedBytes = 0L
+
+        adb.shell(device, "mkdir", "-p", "--", shellQuote(safeDestRoot), throwOnError = true)
+        createdDirs += safeDestRoot
+
+        allFiles.forEachIndexed { index, file ->
+            currentCoroutineContext().ensureActive()
+            val relPath = originDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
+            val targetPath = appendRemotePath(safeDestRoot, relPath)
+            val parentDir = targetPath.substringBeforeLast('/', "/").ifEmpty { "/" }
+            if (createdDirs.add(parentDir)) {
+                adb.shell(device, "mkdir", "-p", "--", shellQuote(parentDir), throwOnError = true)
+            }
+            val fileSize = file.length()
+            if (windowsPushWorkaroundEnabled) {
+                pushFileFromWindows(
+                    device = device,
+                    source = file,
+                    destinationPath = targetPath,
+                    ensureParentDir = false,
+                    progressCallback = AdbTransferProgress { percent ->
+                        val currentBytes = completedBytes + (fileSize * percent / 100L)
+                        onProgress(file.name, currentBytes, totalBytes, index, totalFiles)
+                    }
+                )
+            } else {
+                adb.pushWithProgress(device, file.absolutePath, targetPath) { percent ->
+                    val currentBytes = completedBytes + (fileSize * percent / 100L)
+                    onProgress(file.name, currentBytes, totalBytes, index, totalFiles)
+                }.collect { }
+            }
+            completedBytes += fileSize
+            onProgress(file.name, completedBytes, totalBytes, index + 1, totalFiles)
+        }
     }
 
-    suspend fun createDirectory(directoryPath: String, dirName: String) {
+    suspend fun pullDirectoryWithProgress(
+        remoteDir: String,
+        localDir: File,
+        onProgress: (currentFile: String, completedBytes: Long, totalBytes: Long, completedFiles: Int, totalFiles: Int) -> Unit
+    ) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val safePath = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
-        adb.shell(
+        val safeRemoteRoot = absoluteRemotePath(remoteDir)
+        val raw = adb.shell(
             device,
-            "mkdir", "-p",
-            "--", shellQuote(appendRemotePath(safePath, dirName)),
-            throwOnError = true
+            "cd", shellQuote(safeRemoteRoot), "&&", "find", ".", "-type", "f", "-exec", "stat", "-c", "%s\\|%n", "{}", "+", "2>/dev/null",
+            throwOnError = false
         )
+        val entries = raw.mapNotNull { line ->
+            val sep = line.indexOf('|')
+            if (sep <= 0) return@mapNotNull null
+            val size = line.substring(0, sep).trim().toLongOrNull() ?: 0L
+            val rel = line.substring(sep + 1).trim().removePrefix("./")
+            if (rel.isEmpty() || rel.contains("..")) null else rel to size
+        }
+        if (entries.isEmpty()) {
+            adb.pull(device, safeRemoteRoot, localDir.absolutePath, throwOnError = true)
+            return
+        }
+        withContext(Dispatchers.IO) { localDir.mkdirs() }
+        val totalFiles = entries.size
+        val totalBytes = entries.sumOf { it.second }.coerceAtLeast(1L)
+        var completedBytes = 0L
+        entries.forEachIndexed { index, (rel, fileSize) ->
+            currentCoroutineContext().ensureActive()
+            val targetLocal = File(localDir, rel)
+            targetLocal.parentFile?.mkdirs()
+            val remoteFile = appendRemotePath(safeRemoteRoot, rel)
+            adb.pullWithProgress(device, remoteFile, targetLocal.absolutePath) { percent ->
+                val currentBytes = completedBytes + (fileSize * percent / 100L)
+                onProgress(targetLocal.name, currentBytes, totalBytes, index, totalFiles)
+            }.collect { }
+            completedBytes += fileSize
+            onProgress(targetLocal.name, completedBytes, totalBytes, index + 1, totalFiles)
+        }
     }
 
     suspend fun createFile(directoryPath: String, fileName: String, content: String) {
@@ -170,6 +347,7 @@ class AdbFileOperations(
         source: File,
         destinationPath: String,
         progressCallback: AdbTransferProgress? = null,
+        ensureParentDir: Boolean = true,
         emitOutput: suspend (String) -> Unit = {}
     ) {
         val localStage = withContext(Dispatchers.IO) {
@@ -192,9 +370,11 @@ class AdbFileOperations(
                     .collect { emitOutput(it) }
             }
 
-            val parentPath = destinationPath.substringBeforeLast('/', missingDelimiterValue = "/")
-                .ifEmpty { "/" }
-            adb.shell(device, "mkdir", "-p", shellQuote(parentPath), throwOnError = true)
+            if (ensureParentDir) {
+                val parentPath = destinationPath.substringBeforeLast('/', missingDelimiterValue = "/")
+                    .ifEmpty { "/" }
+                adb.shell(device, "mkdir", "-p", shellQuote(parentPath), throwOnError = true)
+            }
             adb.shell(
                 device,
                 "mv", "-f", "--",
@@ -252,31 +432,69 @@ class AdbFileOperations(
 
     // ── App management ──────────────────────────────────────────────
 
-    suspend fun getInstalledPackages(): List<String> {
+    suspend fun getInstalledPackages(filter: AppListFilter = AppListFilter.THIRD_PARTY): List<String> {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
         val currentUser = adb.shell(
             device,
             "am", "get-current-user",
             throwOnError = true
         ).firstOrNull()?.trim()?.toIntOrNull() ?: 0
-        val result = adb.shell(
-            device,
-            "pm", "list", "packages", "-3", "--user", currentUser.toString(),
-            throwOnError = true
-        )
-        return result.mapNotNull { line ->
-            line.trim().takeIf { it.startsWith("package:") }
-                ?.removePrefix("package:")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+        val args = buildList {
+            addAll(listOf("pm", "list", "packages"))
+            when (filter) {
+                AppListFilter.THIRD_PARTY -> add("-3")
+                AppListFilter.SYSTEM -> add("-s")
+                AppListFilter.DISABLED -> add("-d")
+                AppListFilter.ALL -> Unit
+            }
+            addAll(listOf("--user", currentUser.toString()))
         }
+        val result = adb.shell(device, *args.toTypedArray(), throwOnError = true)
+        return parsePackageLines(result)
     }
 
-    suspend fun getAppInfo(packageName: String, includeIcon: Boolean = true): AppInfo {
+    suspend fun getPackageFlags(): Pair<Set<String>, Set<String>> {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val currentUser = adb.shell(device, "am", "get-current-user", throwOnError = false)
+            .firstOrNull()?.trim()?.toIntOrNull() ?: 0
+        val systemPkgs = parsePackageLines(
+            adb.shell(device, "pm", "list", "packages", "-s", "--user", currentUser.toString(), throwOnError = false)
+        ).toSet()
+        val disabledPkgs = parsePackageLines(
+            adb.shell(device, "pm", "list", "packages", "-d", "--user", currentUser.toString(), throwOnError = false)
+        ).toSet()
+        return systemPkgs to disabledPkgs
+    }
+
+    private fun parsePackageLines(lines: List<String>): List<String> = lines.mapNotNull { line ->
+        line.trim().takeIf { it.startsWith("package:") }
+            ?.removePrefix("package:")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun getAppInfo(
+        packageName: String,
+        includeIcon: Boolean = true,
+        isSystemApp: Boolean = false,
+        isEnabled: Boolean = true
+    ): AppInfo {
         require(packageName.isNotBlank()) { "Package name must not be blank" }
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
         val apkPath = getAppApkPath(packageName)
-            ?: return AppInfo(packageName = packageName, detailsLoaded = includeIcon)
+            ?: return AppInfo(
+                packageName = packageName,
+                detailsLoaded = includeIcon,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled
+            )
+        val apkSize = adb.shell(device, "stat", "-c", "%s", shellQuote(apkPath), throwOnError = false)
+            .firstOrNull()?.trim()?.toLongOrNull() ?: 0L
+        val iconCacheFile = File(appIconCacheDir(), "$packageName.png")
+        val cachedIcon = withContext(Dispatchers.IO) {
+            if (includeIcon && iconCacheFile.isFile) iconCacheFile.readBytes() else null
+        }
+
         val token = UUID.randomUUID().toString()
         val remoteDirectory = "$REMOTE_APP_METADATA_DIRECTORY/$token"
         val remoteArchive = "$REMOTE_APP_METADATA_DIRECTORY/$token.tar.gz"
@@ -297,8 +515,19 @@ class AdbFileOperations(
             extractTarArchive(localArchive, extractedDirectory)
             createMetadataApk(extractedDirectory, metadataApk)
 
-            val initialMetadata = readApkMetadata(metadataApk, packageName, includeIcon = false)
+            val initialMetadata = readApkMetadata(
+                apkFile = metadataApk,
+                packageName = packageName,
+                includeIcon = false,
+                apkPath = apkPath,
+                apkSizeBytes = apkSize,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled
+            )
             if (!includeIcon) return initialMetadata
+            if (cachedIcon != null) {
+                return initialMetadata.copy(iconData = cachedIcon, detailsLoaded = true)
+            }
             val iconPaths = ApkFile(metadataApk).use { apk ->
                 apk.preferredLocale = Locale.getDefault()
                 apk.iconPaths.map { it.path }.filter { it.isNotBlank() }.distinct()
@@ -315,9 +544,33 @@ class AdbFileOperations(
             adb.pull(device, remoteArchive, localArchive.absolutePath, throwOnError = true)
             extractTarArchive(localArchive, extractedDirectory)
             createMetadataApk(extractedDirectory, metadataApk)
-            readApkMetadata(metadataApk, packageName, includeIcon = true).copy(detailsLoaded = true)
+            val resolved = readApkMetadata(
+                apkFile = metadataApk,
+                packageName = packageName,
+                includeIcon = true,
+                apkPath = apkPath,
+                apkSizeBytes = apkSize,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled
+            ).copy(detailsLoaded = true)
+            if (resolved.iconData != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        iconCacheFile.parentFile?.mkdirs()
+                        iconCacheFile.writeBytes(resolved.iconData)
+                    }
+                }
+            }
+            resolved
         } catch (_: Exception) {
-            AppInfo(packageName = packageName, detailsLoaded = includeIcon)
+            AppInfo(
+                packageName = packageName,
+                detailsLoaded = includeIcon,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled,
+                apkSizeBytes = apkSize,
+                apkPath = apkPath
+            )
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
                 localRoot.deleteRecursively()
@@ -380,12 +633,16 @@ class AdbFileOperations(
     private suspend fun readApkMetadata(
         apkFile: File,
         packageName: String,
-        includeIcon: Boolean
+        includeIcon: Boolean,
+        apkPath: String = "",
+        apkSizeBytes: Long = 0L,
+        isSystemApp: Boolean = false,
+        isEnabled: Boolean = true
     ): AppInfo = withContext(Dispatchers.IO) {
         ApkFile(apkFile).use { apk ->
             apk.preferredLocale = Locale.getDefault()
-            val label = runCatching { apk.apkMeta.label }
-                .getOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: packageName
+            val meta = runCatching { apk.apkMeta }.getOrNull()
+            val label = meta?.label?.trim()?.takeIf { it.isNotEmpty() } ?: packageName
             val iconData = if (includeIcon) {
                 runCatching {
                     apk.iconFiles
@@ -399,7 +656,105 @@ class AdbFileOperations(
             } else {
                 null
             }
-            AppInfo(packageName = packageName, label = label, iconData = iconData)
+            AppInfo(
+                packageName = packageName,
+                label = label,
+                iconData = iconData,
+                versionName = meta?.versionName.orEmpty(),
+                versionCode = meta?.versionCode ?: 0L,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled,
+                apkSizeBytes = apkSizeBytes,
+                apkPath = apkPath,
+                minSdkVersion = meta?.minSdkVersion.orEmpty(),
+                targetSdkVersion = meta?.targetSdkVersion.orEmpty()
+            )
+        }
+    }
+
+    private fun appIconCacheDir(): File =
+        File(System.getProperty("user.home"), ".adbfilemanager/app-icons")
+
+    suspend fun installLocalPackage(
+        localFile: File,
+        onProgress: (Int) -> Unit = {}
+    ): String {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        require(localFile.isFile) { "APK file does not exist: ${localFile.absolutePath}" }
+        val ext = localFile.extension.lowercase()
+        if (ext == "apk") {
+            val remoteStage = "$REMOTE_STAGE_DIRECTORY/afm-install-${UUID.randomUUID()}.apk"
+            try {
+                if (windowsPushWorkaroundEnabled) {
+                    pushFileFromWindows(device, localFile, remoteStage, progressCallback = AdbTransferProgress { onProgress(it) })
+                } else {
+                    adb.pushWithProgress(device, localFile.absolutePath, remoteStage) { onProgress(it) }.collect { }
+                }
+                val output = adb.shell(device, "pm", "install", "-r", "-t", shellQuote(remoteStage), throwOnError = true)
+                return output.joinToString("\n")
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { adb.shell(device, "rm", "-f", "--", shellQuote(remoteStage), throwOnError = false) }
+                }
+            }
+        }
+
+        // Split APK (.apks / .xapk) via pm install-create / install-write / install-commit
+        val tempDir = withContext(Dispatchers.IO) { Files.createTempDirectory("afm-split-").toFile() }
+        val remoteFiles = mutableListOf<String>()
+        var sessionId: String? = null
+        try {
+            val extractedApks = withContext(Dispatchers.IO) {
+                val list = mutableListOf<File>()
+                java.util.zip.ZipFile(localFile).use { zip ->
+                    zip.entries().asSequence()
+                        .filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
+                        .forEachIndexed { idx, entry ->
+                            val outFile = File(tempDir, "split_$idx.apk")
+                            zip.getInputStream(entry).use { input ->
+                                outFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            list += outFile
+                        }
+                }
+                list
+            }
+            require(extractedApks.isNotEmpty()) { "No .apk files found in ${localFile.name}" }
+            val createOut = adb.shell(device, "pm", "install-create", "-r", "-t", throwOnError = true)
+                .joinToString("\n")
+            sessionId = Regex("""\[(\d+)]""").find(createOut)?.groupValues?.get(1)
+                ?: throw AdbException("Unable to create install session: $createOut")
+
+            val totalBytes = extractedApks.sumOf { it.length() }.coerceAtLeast(1L)
+            var uploadedBytes = 0L
+            extractedApks.forEachIndexed { idx, apkPart ->
+                val remotePart = "$REMOTE_STAGE_DIRECTORY/afm-split-${UUID.randomUUID()}-$idx.apk"
+                remoteFiles += remotePart
+                adb.pushWithProgress(device, apkPart.absolutePath, remotePart) { pct ->
+                    onProgress(((uploadedBytes + apkPart.length() * pct / 100L) * 100 / totalBytes).toInt().coerceIn(0, 99))
+                }.collect { }
+                uploadedBytes += apkPart.length()
+                adb.shell(
+                    device,
+                    "pm", "install-write", "-S", apkPart.length().toString(),
+                    sessionId, "part_$idx.apk", shellQuote(remotePart),
+                    throwOnError = true
+                )
+            }
+            val commitOut = adb.shell(device, "pm", "install-commit", sessionId, throwOnError = true)
+            onProgress(100)
+            sessionId = null
+            return commitOut.joinToString("\n")
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                tempDir.deleteRecursively()
+                sessionId?.let { sid ->
+                    runCatching { adb.shell(device, "pm", "install-abandon", sid, throwOnError = false) }
+                }
+                remoteFiles.forEach { path ->
+                    runCatching { adb.shell(device, "rm", "-f", "--", shellQuote(path), throwOnError = false) }
+                }
+            }
         }
     }
 
@@ -416,7 +771,11 @@ class AdbFileOperations(
         adb.shell(device, "pm", "uninstall", packageName, throwOnError = true)
     }
 
-    suspend fun backupApk(packageName: String, destinationPath: String) {
+    suspend fun backupApk(
+        packageName: String,
+        destinationPath: String,
+        onProgress: (Int) -> Unit = {}
+    ) {
         require(packageName.isNotBlank()) { "Package name must not be blank" }
         require(destinationPath.isNotBlank()) { "Backup destination must not be blank" }
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
@@ -425,7 +784,7 @@ class AdbFileOperations(
         withContext(Dispatchers.IO) {
             File(destinationPath).parentFile?.mkdirs()
         }
-        adb.pull(device, apkPath, destinationPath, throwOnError = true)
+        adb.pullWithProgress(device, apkPath, destinationPath) { onProgress(it) }.collect { }
     }
 
     // ── Advanced App Actions ────────────────────────────────────────
@@ -604,6 +963,47 @@ class AdbFileOperations(
                     throw AdbException("screencap failed (exit $exitCode): $err")
                 }
             }
+        }
+    }
+
+    fun logcatFlow(): Flow<String> {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        return adb.logcatFlow(device)
+    }
+
+    suspend fun clearLogcat() {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        adb.shell(device, "logcat", "-c", throwOnError = false)
+    }
+
+    suspend fun readClipboardAttempt(): String? {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val cmdResult = adb.shell(device, "cmd", "clipboard", "get", throwOnError = false)
+            .joinToString("\n").trim()
+        if (cmdResult.isNotEmpty() && !cmdResult.contains("Unknown", ignoreCase = true) &&
+            !cmdResult.contains("Error", ignoreCase = true) &&
+            !cmdResult.contains("SecurityException", ignoreCase = true) &&
+            !cmdResult.contains("No shell", ignoreCase = true)
+        ) {
+            return cmdResult
+        }
+        return null
+    }
+
+    suspend fun startScreenRecord(remotePath: String) {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        adb.shell(device, "screenrecord", "--time-limit", "180", shellQuote(remotePath), throwOnError = false)
+    }
+
+    suspend fun stopScreenRecordAndPull(remotePath: String, destinationPath: String) {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        adb.shell(device, "pkill", "-INT", "screenrecord", throwOnError = false)
+        kotlinx.coroutines.delay(900)
+        try {
+            withContext(Dispatchers.IO) { File(destinationPath).parentFile?.mkdirs() }
+            adb.pull(device, remotePath, destinationPath, throwOnError = true)
+        } finally {
+            runCatching { adb.shell(device, "rm", "-f", "--", shellQuote(remotePath), throwOnError = false) }
         }
     }
 

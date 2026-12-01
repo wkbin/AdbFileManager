@@ -15,5 +15,6 @@ interface Adb {
     
     fun pushWithProgress(adbDevice: AdbDevice, localPath: String, remotePath: String, progressCallback: AdbTransferProgress): kotlinx.coroutines.flow.Flow<String>
     fun pullWithProgress(adbDevice: AdbDevice, remotePath: String, localPath: String, progressCallback: AdbTransferProgress): kotlinx.coroutines.flow.Flow<String>
+    fun logcatFlow(adbDevice: AdbDevice): kotlinx.coroutines.flow.Flow<String> = kotlinx.coroutines.flow.emptyFlow()
 
 }

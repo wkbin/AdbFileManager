@@ -1,28 +1,8 @@
 package view.components
 
-import androidx.compose.runtime.setValue
-
-import androidx.compose.runtime.getValue
-
-import io.github.composefluent.icons.Icons
-import io.github.composefluent.icons.regular.ArrowClockwise
-import io.github.composefluent.icons.regular.ArrowLeft
-import io.github.composefluent.icons.regular.ArrowRight
-import io.github.composefluent.icons.regular.CheckboxChecked
-import io.github.composefluent.icons.regular.ChevronLeft
-import io.github.composefluent.icons.regular.ChevronRight
-import io.github.composefluent.icons.regular.Desktop
-import io.github.composefluent.icons.regular.LockClosed
-import io.github.composefluent.icons.regular.SelectAllOff
-import io.github.composefluent.icons.regular.Storage
-
-import io.github.composefluent.FluentTheme
-import io.github.composefluent.component.Text
-import io.github.composefluent.component.Icon
-import view.fluent.*
-
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,17 +19,63 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.FluentTheme
+import io.github.composefluent.component.Icon
+import io.github.composefluent.component.Text
+import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.ArrowClockwise
+import io.github.composefluent.icons.regular.ArrowLeft
+import io.github.composefluent.icons.regular.ArrowRight
+import io.github.composefluent.icons.regular.ArrowSort
+import io.github.composefluent.icons.regular.Bookmark
+import io.github.composefluent.icons.regular.CheckboxChecked
+import io.github.composefluent.icons.regular.Checkmark
+import io.github.composefluent.icons.regular.ChevronLeft
+import io.github.composefluent.icons.regular.ChevronRight
+import io.github.composefluent.icons.regular.Desktop
+import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.FolderAdd
+import io.github.composefluent.icons.regular.FolderOpen
+import io.github.composefluent.icons.regular.LockClosed
+import io.github.composefluent.icons.regular.Search
+import io.github.composefluent.icons.regular.SelectAllOff
+import io.github.composefluent.icons.regular.Storage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import model.AppSettings
 import model.FileItem
 import model.FileUtils
+import model.SortType
 import model.StringsManager
 import model.isLikelyWritableLocalDirectory
+import model.listLocalDirectoryItems
+import utils.ApkInspector
 import view.components.dnd.adbDndTarget
 import view.components.dnd.localFileDndSource
+import view.fluent.CircularProgressIndicator
+import view.fluent.DropdownMenu
+import view.fluent.DropdownMenuItem
+import view.fluent.IconButton
+import view.fluent.OutlinedTextField
+import view.fluent.ScrollableList
+import view.fluent.Surface
+import java.awt.Desktop
 import java.io.File
 
 @Composable
@@ -61,6 +88,8 @@ fun LocalFilePane(
     refreshVersion: Int,
     collapsed: Boolean,
     onCollapsedChange: (Boolean) -> Unit,
+    settingsVersion: Int = 0,
+    onInstallLocalApk: (File) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings by StringsManager.strings.collectAsState()
@@ -68,37 +97,106 @@ fun LocalFilePane(
     var refreshToken by remember { mutableStateOf(0) }
     var pathText by remember(directory) { mutableStateOf(directory.absolutePath) }
     var showRoots by remember { mutableStateOf(false) }
+    var showQuickFolders by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortType by remember { mutableStateOf(AppSettings.defaultSortType) }
     var selectionMode by remember { mutableStateOf(false) }
     var selected by remember(directory) { mutableStateOf(emptySet<String>()) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var pendingRenameFile by remember { mutableStateOf<File?>(null) }
+    var localFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    val paneFocusRequester = remember { FocusRequester() }
+    val searchFocusRequester = remember { FocusRequester() }
 
-    val localFiles = remember(directory, refreshToken) {
-        runCatching {
-            directory.listFiles().orEmpty()
-                .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
-        }.getOrDefault(emptyList())
+    LaunchedEffect(settingsVersion) {
+        sortType = AppSettings.defaultSortType
     }
+
+    LaunchedEffect(directory, refreshToken, refreshVersion, settingsVersion, sortType, searchQuery) {
+        isLoading = true
+        val showHidden = AppSettings.showHiddenFiles
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                listLocalDirectoryItems(directory, showHidden, sortType, searchQuery)
+            }.getOrDefault(emptyList())
+        }
+        localFiles = loaded
+        isLoading = false
+    }
+
     val itemsByPath = remember(localFiles) { localFiles.associateBy { it.absolutePath } }
-    val directoryWritable = remember(directory, refreshToken) {
+    val directoryWritable = remember(directory, refreshToken, refreshVersion) {
         isLikelyWritableLocalDirectory(directory)
     }
 
     fun navigate(target: File) {
         if (!target.isDirectory) return
-        directory = target.absoluteFile
+        val resolved = target.absoluteFile
+        directory = resolved
+        AppSettings.lastLocalDir = resolved.absolutePath
         selected = emptySet()
         onPathChanged(directory)
         onActivate()
     }
 
     LaunchedEffect(Unit) { onPathChanged(directory) }
-    LaunchedEffect(refreshVersion) { refreshToken++ }
+    LaunchedEffect(showSearchBar) {
+        if (showSearchBar) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     Surface(
-        modifier = modifier.border(
-            if (isActive) 2.dp else 1.dp,
-            if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.stroke.divider.default,
-            FluentTheme.shapes.control
-        ),
+        modifier = modifier
+            .focusRequester(paneFocusRequester)
+            .focusable()
+            .onKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when {
+                    keyEvent.key == Key.F5 || (keyEvent.isCtrlPressed && keyEvent.key == Key.R) -> {
+                        refreshToken++
+                        true
+                    }
+                    keyEvent.isCtrlPressed && keyEvent.key == Key.F -> {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) searchQuery = ""
+                        true
+                    }
+                    keyEvent.isCtrlPressed && keyEvent.key == Key.A -> {
+                        if (!selectionMode) selectionMode = true
+                        selected = localFiles.map { it.absolutePath }.toSet()
+                        true
+                    }
+                    keyEvent.key == Key.Backspace || (keyEvent.isAltPressed && keyEvent.key == Key.DirectionLeft) -> {
+                        directory.parentFile?.let(::navigate)
+                        true
+                    }
+                    keyEvent.key == Key.Escape -> {
+                        when {
+                            showSearchBar -> {
+                                showSearchBar = false
+                                searchQuery = ""
+                                true
+                            }
+                            selectionMode -> {
+                                selectionMode = false
+                                selected = emptySet()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .border(
+                if (isActive) 2.dp else 1.dp,
+                if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.stroke.divider.default,
+                FluentTheme.shapes.control
+            ),
         shape = FluentTheme.shapes.control
     ) {
         if (collapsed) {
@@ -127,14 +225,21 @@ fun LocalFilePane(
             }
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onActivate),
-                color = if (isActive) FluentTheme.colors.subtleFill.secondary else FluentTheme.colors.subtleFill.secondary
+                modifier = Modifier.fillMaxWidth().clickable {
+                    onActivate()
+                    runCatching { paneFocusRequester.requestFocus() }
+                },
+                color = FluentTheme.colors.subtleFill.secondary
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(strings.panelLeft, style = FluentTheme.typography.bodyStrong)
+                    Text(
+                        strings.panelLeft,
+                        style = FluentTheme.typography.bodyStrong,
+                        color = if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary
+                    )
                     Spacer(Modifier.weight(1f))
                     if (!directoryWritable) {
                         Icon(
@@ -168,13 +273,32 @@ fun LocalFilePane(
                 }
                 Box {
                     IconButton(onClick = { showRoots = true }) {
-                        Icon(Icons.Regular.Storage, "磁盘")
+                        Icon(Icons.Regular.Storage, strings.localDisks)
                     }
                     DropdownMenu(showRoots, onDismissRequest = { showRoots = false }) {
                         File.listRoots().forEach { root ->
                             DropdownMenuItem(
                                 text = { Text(root.absolutePath) },
                                 onClick = { showRoots = false; navigate(root) }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { showQuickFolders = true }) {
+                        Icon(Icons.Regular.Bookmark, strings.localQuickFolders)
+                    }
+                    DropdownMenu(showQuickFolders, onDismissRequest = { showQuickFolders = false }) {
+                        val userHome = File(System.getProperty("user.home"))
+                        listOf(
+                            strings.localHome to userHome,
+                            strings.localDesktop to File(userHome, "Desktop"),
+                            strings.localDownloads to File(userHome, "Downloads"),
+                            strings.localDocuments to File(userHome, "Documents")
+                        ).filter { it.second.isDirectory }.forEach { (label, folder) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = { showQuickFolders = false; navigate(folder) }
                             )
                         }
                     }
@@ -187,28 +311,28 @@ fun LocalFilePane(
                     textStyle = FluentTheme.typography.caption,
                     trailingIcon = {
                         IconButton(onClick = { navigate(File(pathText)) }) {
-                            Icon(Icons.Regular.ArrowLeft, "打开路径")
+                            Icon(Icons.Regular.ArrowRight, strings.localOpenPath)
                         }
                     }
                 )
                 IconButton(onClick = { refreshToken++ }) {
-                    Icon(Icons.Regular.ArrowClockwise, "刷新")
+                    Icon(Icons.Regular.ArrowClockwise, strings.commonRefresh)
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ToolbarButton(
                     icon = if (selectionMode) Icons.Regular.SelectAllOff else Icons.Regular.CheckboxChecked,
-                    text = if (selectionMode) "退出多选" else "多选",
+                    text = if (selectionMode) strings.commonExitMultiSelect else strings.commonMultiSelect,
                     compact = true,
                     onClick = { selectionMode = !selectionMode; if (!selectionMode) selected = emptySet() }
                 )
                 if (selectionMode) {
-                    Spacer(Modifier.width(4.dp))
-                    Text("已选择 ${selected.size} 项", style = FluentTheme.typography.caption)
+                    Text(strings.commonSelectedCount(selected.size), style = FluentTheme.typography.caption)
                     Spacer(Modifier.weight(1f))
                     ToolbarButton(
                         icon = Icons.Regular.ArrowRight,
@@ -217,53 +341,175 @@ fun LocalFilePane(
                         enabled = selected.isNotEmpty(),
                         onClick = { onCopyToRemote(selected.mapNotNull(itemsByPath::get)) }
                     )
+                } else {
+                    ToolbarButton(
+                        icon = Icons.Regular.FolderAdd,
+                        text = strings.fileNewFolder,
+                        compact = true,
+                        enabled = directoryWritable,
+                        onClick = { showCreateFolderDialog = true }
+                    )
+                    Box {
+                        ToolbarButton(
+                            icon = Icons.Regular.ArrowSort,
+                            text = strings.localSort,
+                            compact = true,
+                            onClick = { showSortMenu = true }
+                        )
+                        DropdownMenu(showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                            SortType.entries.forEach { type ->
+                                DropdownMenuItem(
+                                    text = { Text(type.localizedName(strings)) },
+                                    leadingIcon = {
+                                        if (sortType == type) {
+                                            Icon(Icons.Regular.Checkmark, contentDescription = null)
+                                        }
+                                    },
+                                    onClick = {
+                                        sortType = type
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    ToolbarButton(
+                        icon = Icons.Regular.Search,
+                        text = strings.searchTitle,
+                        compact = true,
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        }
+                    )
+                    if (Desktop.isDesktopSupported()) {
+                        ToolbarButton(
+                            icon = Icons.Regular.FolderOpen,
+                            text = strings.commonOpenInExplorer,
+                            compact = true,
+                            onClick = { runCatching { Desktop.getDesktop().open(directory) } }
+                        )
+                    }
                 }
             }
 
-            if (localFiles.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(strings.errorEmptyDirectory, color = FluentTheme.colors.text.text.secondary)
+            if (showSearchBar) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .focusRequester(searchFocusRequester),
+                    singleLine = true,
+                    placeholder = { Text(strings.localSearchPlaceholder) },
+                    leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Regular.Dismiss, contentDescription = strings.commonClear)
+                            }
+                        }
+                    }
+                )
+            }
+
+            when {
+                isLoading && localFiles.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else {
-                ScrollableList(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(bottom = 40.dp)
-                ) {
-                    items(localFiles, key = { it.absolutePath }) { file ->
-                        val item: FileItem = FileUtils.fromLocalFile(file)
-                        FileListItem(
-                            file = item,
-                            compact = true,
-                            allowEdit = false,
-                            allowAdministrativeActions = false,
-                            allowMove = false,
-                            showDragHandle = true,
-                            dragHandleModifier = Modifier.localFileDndSource(file),
-                            copyIcon = Icons.Regular.ArrowRight,
-                            selectionMode = selectionMode,
-                            isSelected = file.absolutePath in selected,
-                            onSelectionChange = {
-                                selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
-                            },
-                            onFileClick = { if (file.isDirectory) navigate(file) },
-                            onEditFile = {},
-                            onDeleteFile = {},
-                            onDownloadFile = {},
-                            onChangePermissions = {},
-                            onRenameFile = {},
-                            onCopyFile = { onCopyToRemote(listOf(file)) },
-                            onMoveFile = {},
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                localFiles.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(strings.errorEmptyDirectory, color = FluentTheme.colors.text.text.secondary)
+                    }
+                }
+                else -> {
+                    ScrollableList(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(bottom = 64.dp)
+                    ) {
+                        items(localFiles, key = { it.absolutePath }) { file ->
+                            val item: FileItem = FileUtils.fromLocalFile(file)
+                            val isLocalApk = ApkInspector.isApkPackageFile(file)
+                            FileListItem(
+                                file = item,
+                                compact = true,
+                                allowEdit = false,
+                                allowAdministrativeActions = true,
+                                allowPermissionsAndDelete = false,
+                                allowDownload = false,
+                                allowMove = false,
+                                showDragHandle = true,
+                                dragHandleModifier = Modifier.localFileDndSource(file),
+                                copyIcon = Icons.Regular.ArrowRight,
+                                selectionMode = selectionMode,
+                                isSelected = file.absolutePath in selected,
+                                onSelectionChange = {
+                                    selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
+                                },
+                                onFileClick = {
+                                    onActivate()
+                                    if (file.isDirectory) {
+                                        navigate(file)
+                                    } else if (isLocalApk) {
+                                        onInstallLocalApk(file)
+                                    }
+                                },
+                                onEditFile = {},
+                                onDeleteFile = {},
+                                onDownloadFile = {},
+                                onChangePermissions = {},
+                                onRenameFile = { pendingRenameFile = file },
+                                onInstallApk = { onInstallLocalApk(file) },
+                                onCopyFile = { onCopyToRemote(listOf(file)) },
+                                onMoveFile = {},
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    CreateDirectoryDialog(
+        visible = showCreateFolderDialog,
+        onDismiss = { showCreateFolderDialog = false },
+        onConfirm = { name ->
+            showCreateFolderDialog = false
+            runCatching {
+                File(directory, name).mkdirs()
+                refreshToken++
+            }
+        }
+    )
+
+    pendingRenameFile?.let { target ->
+        RenameDialog(
+            visible = true,
+            file = FileUtils.fromLocalFile(target),
+            onDismiss = { pendingRenameFile = null },
+            onConfirm = { newName ->
+                pendingRenameFile = null
+                runCatching {
+                    target.renameTo(File(target.parentFile, newName))
+                    refreshToken++
+                }
+            }
+        )
+    }
 }
 
-private fun initialLocalDirectory(): File =
-    File(System.getProperty("user.home")).takeIf { it.isDirectory }
+private fun initialLocalDirectory(): File {
+    val saved = AppSettings.lastLocalDir.trim()
+    if (saved.isNotEmpty()) {
+        val candidate = File(saved)
+        if (candidate.isDirectory) return candidate
+    }
+    return File(System.getProperty("user.home")).takeIf { it.isDirectory }
         ?: File.listRoots().firstOrNull()
         ?: File(".").absoluteFile
+}

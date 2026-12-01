@@ -10,21 +10,38 @@ import androidx.compose.runtime.*
 object ThemeState {
     // 默认使用系统主题
     val isDarkMode = mutableStateOf<Boolean?>(null)
-    
+
+    fun init() {
+        isDarkMode.value = when (model.AppSettings.themeMode) {
+            "light" -> false
+            "dark" -> true
+            else -> null
+        }
+    }
+
+    fun setDarkMode(dark: Boolean?) {
+        isDarkMode.value = dark
+        model.AppSettings.themeMode = when (dark) {
+            null -> "system"
+            true -> "dark"
+            false -> "light"
+        }
+    }
+
     // 获取当前是否为暗色主题
     @Composable
     fun isDark(): Boolean {
         return isDarkMode.value ?: isSystemInDarkTheme()
     }
-    
+
     // 切换主题
     fun toggleTheme() {
-        isDarkMode.value = !(isDarkMode.value ?: false)
+        setDarkMode(!(isDarkMode.value ?: false))
     }
-    
+
     // 设置为跟随系统
     fun useSystemTheme() {
-        isDarkMode.value = null
+        setDarkMode(null)
     }
 }
 

@@ -105,6 +105,11 @@ fun FileListItem(
     onCopyFile: () -> Unit = {},
     onMoveFile: () -> Unit = {},
     onPreviewImage: () -> Unit = {},
+    onPreviewArchive: (() -> Unit)? = null,
+    onOpenWithSystem: (() -> Unit)? = null,
+    onInspectApk: (() -> Unit)? = null,
+    onCopyWithinDevice: (() -> Unit)? = null,
+    onMoveWithinDevice: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     isHighlighted: Boolean = false,
@@ -112,6 +117,8 @@ fun FileListItem(
     compact: Boolean = false,
     allowEdit: Boolean = true,
     allowAdministrativeActions: Boolean = true,
+    allowPermissionsAndDelete: Boolean = true,
+    allowDownload: Boolean = true,
     allowMove: Boolean = true,
     copyEnabled: Boolean = true,
     moveEnabled: Boolean = true,
@@ -356,8 +363,9 @@ fun FileListItem(
                     )
                 }
 
-                // APK 安装按钮 - 仅为 .apk 文件显示
-                val isApk = file.fileName.endsWith(".apk", ignoreCase = true)
+                // APK 安装按钮 - 仅为 .apk/.apks/.xapk 文件显示
+                val isApk = file.fileName.substringAfterLast('.', "").lowercase() in setOf("apk", "apks", "xapk")
+                val isArchive = !file.isDir && utils.ArchiveUtils.isPreviewableArchive(file.fileName)
                 if (!selectionMode && isApk && !compact) {
                     IconButton(
                         onClick = onInstallApk,
@@ -399,7 +407,7 @@ fun FileListItem(
                     IconButton(onClick = { showMoreMenu = true }, enabled = isHovered) {
                         Icon(
                             imageVector = Icons.Regular.MoreVertical,
-                            contentDescription = "更多操作",
+                            contentDescription = strings.commonMoreActions,
                             tint = FluentTheme.colors.text.text.secondary
                         )
                     }
@@ -411,23 +419,43 @@ fun FileListItem(
                             text = { Text(strings.fileInstallApk) },
                             onClick = { showMoreMenu = false; onInstallApk() }
                         )
+                        if (isApk && onInspectApk != null) DropdownMenuItem(
+                            text = { Text(strings.apkInspectTitle) },
+                            onClick = { showMoreMenu = false; onInspectApk() }
+                        )
                         if (isImageFile(file.fileName)) DropdownMenuItem(
-                            text = { Text("预览图片") },
+                            text = { Text(strings.commonPreviewImage) },
                             onClick = { showMoreMenu = false; onPreviewImage() }
+                        )
+                        if (isArchive && onPreviewArchive != null) DropdownMenuItem(
+                            text = { Text(strings.commonPreviewArchive) },
+                            onClick = { showMoreMenu = false; onPreviewArchive() }
+                        )
+                        if (!file.isDir && onOpenWithSystem != null) DropdownMenuItem(
+                            text = { Text(strings.commonOpenWithSystem) },
+                            onClick = { showMoreMenu = false; onOpenWithSystem() }
                         )
                         DropdownMenuItem(
                             text = { Text(strings.fileRename) },
                             onClick = { showMoreMenu = false; onRenameFile() }
                         )
-                        DropdownMenuItem(
+                        if (onCopyWithinDevice != null) DropdownMenuItem(
+                            text = { Text(strings.fileCopyTo) },
+                            onClick = { showMoreMenu = false; onCopyWithinDevice() }
+                        )
+                        if (onMoveWithinDevice != null) DropdownMenuItem(
+                            text = { Text(strings.fileMoveTo) },
+                            onClick = { showMoreMenu = false; onMoveWithinDevice() }
+                        )
+                        if (allowPermissionsAndDelete) DropdownMenuItem(
                             text = { Text(strings.changePermissions) },
                             onClick = { showMoreMenu = false; onChangePermissions() }
                         )
-                        DropdownMenuItem(
+                        if (allowDownload) DropdownMenuItem(
                             text = { Text(strings.fileDownload) },
                             onClick = { showMoreMenu = false; onDownloadFile() }
                         )
-                        DropdownMenuItem(
+                        if (allowPermissionsAndDelete) DropdownMenuItem(
                             text = { Text(strings.fileDelete) },
                             onClick = { showMoreMenu = false; onDeleteFile() }
                         )

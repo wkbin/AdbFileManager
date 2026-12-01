@@ -5,7 +5,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
 import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Delete
+import io.github.composefluent.icons.regular.Stop
 
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
@@ -36,6 +38,7 @@ import androidx.compose.ui.focus.focusRequester
 import io.github.composefluent.FluentTheme
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -63,6 +66,7 @@ fun TerminalPanel(session: AdbShellSession) {
     var command by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(emptyList<String>()) }
     var historyIndex by remember { mutableIntStateOf(-1) }
+    var showSnippets by remember { mutableStateOf(false) }
 
     fun submit() {
         val normalized = command.trim()
@@ -125,6 +129,31 @@ fun TerminalPanel(session: AdbShellSession) {
                     fontFamily = FontFamily.Monospace
                 )
                 Box(Modifier.weight(1f))
+                Box {
+                    TextButton(onClick = { showSnippets = true }) {
+                        Icon(Icons.Regular.Code, contentDescription = null)
+                        Text(" Snippets", fontFamily = FontFamily.Monospace)
+                    }
+                    DropdownMenu(expanded = showSnippets, onDismissRequest = { showSnippets = false }) {
+                        TERMINAL_SNIPPETS.forEach { snippet ->
+                            DropdownMenuItem(
+                                text = { Text(snippet, fontFamily = FontFamily.Monospace) },
+                                onClick = {
+                                    showSnippets = false
+                                    command = snippet
+                                    focusRequester.requestFocus()
+                                }
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = session::interrupt) {
+                    Icon(
+                        Icons.Regular.Stop,
+                        contentDescription = "Ctrl+C",
+                        tint = colors.system.critical
+                    )
+                }
                 IconButton(onClick = session::clear) {
                     Icon(
                         Icons.Regular.Delete,
@@ -175,20 +204,24 @@ fun TerminalPanel(session: AdbShellSession) {
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (event.key) {
-                                Key.Enter -> {
+                            when {
+                                event.isCtrlPressed && event.key == Key.C && command.isEmpty() -> {
+                                    session.interrupt()
+                                    true
+                                }
+                                event.key == Key.Enter -> {
                                     submit()
                                     true
                                 }
-                                Key.DirectionUp -> {
+                                event.key == Key.DirectionUp -> {
                                     previousCommand()
                                     true
                                 }
-                                Key.DirectionDown -> {
+                                event.key == Key.DirectionDown -> {
                                     nextCommand()
                                     true
                                 }
-                                Key.Tab -> {
+                                event.key == Key.Tab -> {
                                     coroutineScope.launch {
                                         val completion = session.complete(command)
                                         command = completion.command
@@ -226,3 +259,13 @@ internal fun appendDroppedFilePaths(command: String, files: List<File>): String 
 
 private fun quoteTerminalPath(path: String): String =
     "\"${path.replace("\"", "\\\"")}\""
+
+private val TERMINAL_SNIPPETS = listOf(
+    "adb shell",
+    "adb logcat -d -t 80",
+    "adb shell pm list packages -3",
+    "adb shell dumpsys battery",
+    "adb shell ip addr show wlan0",
+    "adb shell df -h",
+    "adb shell getprop ro.build.version.release"
+)

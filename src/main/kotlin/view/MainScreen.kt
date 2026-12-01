@@ -62,6 +62,7 @@ fun FrameWindowScope.MainScreen(
     val connectionError by viewModel.connectionError.collectAsState()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var settingsVersion by remember { mutableIntStateOf(0) }
     val adbStore = org.koin.compose.koinInject<runtime.AdbStore>()
     val bundledAdbPath = remember(adbStore) {
         java.io.File(adbStore.adbHostFile, if (org.jetbrains.skiko.hostOs.isWindows) "adb.exe" else "adb").absolutePath
@@ -146,7 +147,10 @@ fun FrameWindowScope.MainScreen(
                             )
                         }
                         composable(Screen.FileManager.name) {
-                            FileManagerScreen(onOpenSettings = { showSettingsDialog = true })
+                            FileManagerScreen(
+                                settingsVersion = settingsVersion,
+                                onOpenSettings = { showSettingsDialog = true }
+                            )
                         }
                     }
                 }
@@ -176,7 +180,8 @@ fun FrameWindowScope.MainScreen(
         SettingsDialog(
             visible = showSettingsDialog,
             bundledAdbPath = bundledAdbPath,
-            onDismiss = { showSettingsDialog = false }
+            onDismiss = { showSettingsDialog = false },
+            onSaved = { settingsVersion++ }
         )
     }
 }

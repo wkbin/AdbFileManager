@@ -10,6 +10,17 @@ enum class SortType(val displayName: String) {
     SIZE_ASC("大小 (最小)"),
     SIZE_DESC("大小 (最大)");
 
+    fun localizedName(strings: Strings): String = when (this) {
+        TYPE_ASC -> strings.sortTypeFolderFirst
+        TYPE_DESC -> strings.sortTypeFileFirst
+        NAME_ASC -> strings.sortNameAZ
+        NAME_DESC -> strings.sortNameZA
+        DATE_ASC -> strings.sortDateOldest
+        DATE_DESC -> strings.sortDateNewest
+        SIZE_ASC -> strings.sortSizeSmallest
+        SIZE_DESC -> strings.sortSizeLargest
+    }
+
     companion object {
         fun updateDisplayNames() {
             // This can be called after StringsManager is initialized

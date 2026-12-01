@@ -85,6 +85,44 @@ class AdbShellSession internal constructor(
         _state.update { it.copy(output = "") }
     }
 
+    fun interrupt() {
+        if (isClosed.get()) return
+        when (_state.value.mode) {
+            TerminalMode.SHELL -> {
+                val writer = shellWriter
+                if (writer != null) {
+                    scope.launch {
+                        runCatching {
+                            synchronized(writerLock) {
+                                writer.write("\u0003")
+                                writer.flush()
+                            }
+                            appendOutput("^C\n")
+                        }
+                    }
+                }
+            }
+            TerminalMode.ADB -> {
+                var interrupted = false
+                synchronized(childProcesses) {
+                    if (childProcesses.isNotEmpty()) {
+                        childProcesses.forEach { runCatching { it.destroyForcibly() } }
+                        childProcesses.clear()
+                        interrupted = true
+                    }
+                }
+                synchronized(directCommands) {
+                    if (directCommands.isNotEmpty()) {
+                        directCommands.forEach { runCatching { it.close() } }
+                        directCommands.clear()
+                        interrupted = true
+                    }
+                }
+                if (interrupted) appendOutput("^C\n")
+            }
+        }
+    }
+
     fun showCompletionCandidates(candidates: List<String>) {
         if (candidates.isNotEmpty()) appendOutput(candidates.joinToString("  ", postfix = "\n"))
     }
@@ -330,13 +368,14 @@ class AdbShellSession internal constructor(
         if (text.isEmpty()) return
         _state.update { state ->
             val combined = state.output + text
-            state.copy(
-                output = if (combined.length > MAX_OUTPUT_CHARS) {
-                    combined.takeLast(MAX_OUTPUT_CHARS)
-                } else {
-                    combined
-                }
-            )
+            val trimmed = if (combined.length > MAX_OUTPUT_CHARS) {
+                val sliced = combined.takeLast(MAX_OUTPUT_CHARS)
+                val firstNewline = sliced.indexOf('\n')
+                if (firstNewline in 0 until 512) sliced.substring(firstNewline + 1) else sliced
+            } else {
+                combined
+            }
+            state.copy(output = trimmed)
         }
     }
 
@@ -371,7 +410,7 @@ class AdbShellSession internal constructor(
         internal const val PWD_MARKER = "__AFM_PWD__="
         internal const val PWD_COMMAND = "printf '${PWD_MARKER}%s\\n' \"\$PWD\""
         private const val OUTPUT_BUFFER_SIZE = 1024
-        private const val MAX_OUTPUT_CHARS = 500_000
+        private const val MAX_OUTPUT_CHARS = 240_000
     }
 }
 

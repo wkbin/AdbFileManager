@@ -166,7 +166,7 @@ fun SearchDialog(
                     FilterChip(
                         selected = searchScope == SearchScope.CurrentDir,
                         onClick = { searchScope = SearchScope.CurrentDir },
-                        label = { Text("当前目录") }
+                        label = { Text(strings.searchScopeCurrent) }
                     )
                     FilterChip(
                         selected = searchScope == SearchScope.Recursive,
@@ -176,7 +176,7 @@ fun SearchDialog(
                                 viewModel.dispatch(FileManagerIntent.SearchRecursive(searchQuery))
                             }
                         },
-                        label = { Text("递归深搜") }
+                        label = { Text(strings.searchScopeRecursive) }
                     )
 
                     Spacer(Modifier.width(8.dp))
@@ -197,7 +197,7 @@ fun SearchDialog(
                             label = {
                                 Text(
                                     text = when (filter) {
-                                        SearchFilter.All -> "全部"
+                                        SearchFilter.All -> strings.searchFilterAll
                                         SearchFilter.DirectoriesOnly -> strings.fileDirectory
                                         SearchFilter.FilesOnly -> strings.fileName
                                     },
@@ -216,7 +216,7 @@ fun SearchDialog(
 
                     if (searchQuery.isNotBlank()) {
                         Text(
-                            text = "$resultCount 个结果",
+                            text = strings.searchResultCount(resultCount),
                             style = FluentTheme.typography.caption,
                             color = FluentTheme.colors.text.text.secondary
                         )
@@ -235,7 +235,7 @@ fun SearchDialog(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 CircularProgressIndicator()
                                 Spacer(Modifier.height(12.dp))
-                                Text("正在递归搜索 Android 存储...", style = FluentTheme.typography.body)
+                                Text(strings.searchRecursiveRunning, style = FluentTheme.typography.body)
                             }
                         }
                     }
@@ -246,7 +246,7 @@ fun SearchDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "输入关键词开始搜索",
+                                text = strings.searchEmptyPrompt,
                                 style = FluentTheme.typography.body,
                                 color = FluentTheme.colors.text.text.secondary
                             )
@@ -260,7 +260,7 @@ fun SearchDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "未找到匹配的文件或目录",
+                                    text = strings.searchNoMatches,
                                     style = FluentTheme.typography.body,
                                     color = FluentTheme.colors.text.text.secondary
                                 )
@@ -381,12 +381,11 @@ fun SearchDialog(
                                             onDismiss()
                                         },
                                         onDownloadFile = {
-                                            val downloadsDir = java.io.File(System.getProperty("user.home"), "Downloads")
-                                            downloadsDir.mkdirs()
+                                            val exportDir = model.AppSettings.getExportDirectory()
                                             viewModel.dispatch(
                                                 FileManagerIntent.ExportFile(
                                                     file.fileName,
-                                                    java.io.File(downloadsDir, file.fileName).absolutePath
+                                                    java.io.File(exportDir, file.fileName).absolutePath
                                                 )
                                             )
                                             onDismiss()

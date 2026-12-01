@@ -161,6 +161,10 @@ class AdbImpl(
         result.forEach { send(it) }
     }.flowOn(Dispatchers.IO)
 
+    override fun logcatFlow(adbDevice: AdbDevice): Flow<String> {
+        return terminal.connectSafe(listOf(executablePath, "-s", adbDevice.deviceId, "logcat", "-v", "threadtime"))
+    }
+
     private fun deviceIdToAdbWifiState(deviceId: String): AdbWifiState? {
         val regex = """(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):(\d+)""".toRegex()
         val matchResult = regex.find(deviceId)

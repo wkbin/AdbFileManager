@@ -68,7 +68,8 @@ fun CodeEditorDialog(
     onDismiss: () -> Unit,
     onSave: (content: String) -> Unit,
     fileEncoding: String,
-    onEncodingChange: (String) -> Unit
+    onEncodingChange: (String) -> Unit,
+    readOnly: Boolean = false
 ) {
     if (!visible) return
 
@@ -81,6 +82,9 @@ fun CodeEditorDialog(
     var replaceText by remember(fileName) { mutableStateOf("") }
     var showFind by remember(fileName) { mutableStateOf(false) }
     var showReplace by remember(fileName) { mutableStateOf(false) }
+    var showGoToLine by remember(fileName) { mutableStateOf(false) }
+    var goToLineText by remember(fileName) { mutableStateOf("") }
+    var formatError by remember(fileName) { mutableStateOf<String?>(null) }
     var matchIndex by remember(fileName) { mutableStateOf(-1) }
     var hasSearched by remember(fileName) { mutableStateOf(false) }
     var showEncodingMenu by remember { mutableStateOf(false) }
@@ -91,7 +95,7 @@ fun CodeEditorDialog(
     val horizontalScroll = rememberScrollState()
     val lineHeight = 20.sp
     val lineCount = remember(value.text) { value.text.count { it == '\n' } + 1 }
-    val hasChanges = value.text != initialContent
+    val hasChanges = !readOnly && value.text != initialContent
     val caret = value.selection.end.coerceIn(0, value.text.length)
     val caretLine = value.text.substring(0, caret).count { it == '\n' } + 1
     val lastNewline = if (caret == 0) -1 else value.text.lastIndexOf('\n', startIndex = caret - 1)
@@ -105,14 +109,46 @@ fun CodeEditorDialog(
         property = FluentTheme.colors.system.critical,
         tag = FluentTheme.colors.text.accent.primary
     )
+    val cachedHighlighted = remember(value.text, fileName, colors) {
+        highlightedText(value.text, fileName, colors)
+    }
 
     fun commit(next: TextFieldValue) {
+        if (readOnly) {
+            value = value.copy(selection = next.selection)
+            return
+        }
+        formatError = null
         if (next.text != value.text) {
             if (undoStack.lastOrNull() != value) undoStack += value
             if (undoStack.size > HISTORY_LIMIT) undoStack.removeAt(0)
             redoStack.clear()
         }
         value = next
+    }
+
+    fun goToLine(lineNumber: Int) {
+        if (lineNumber <= 1) {
+            value = value.copy(selection = androidx.compose.ui.text.TextRange(0))
+            return
+        }
+        var currentLine = 1
+        var idx = 0
+        while (idx < value.text.length && currentLine < lineNumber) {
+            if (value.text[idx] == '\n') currentLine++
+            idx++
+        }
+        value = value.copy(selection = androidx.compose.ui.text.TextRange(idx.coerceIn(0, value.text.length)))
+    }
+
+    fun formatContent() {
+        runCatching { utils.CodeFormatter.format(value.text, fileName) }
+            .onSuccess { formatted ->
+                if (formatted != value.text) commit(TextFieldValue(formatted))
+            }
+            .onFailure { err ->
+                formatError = strings.editorFormatFailed(err.message ?: "")
+            }
     }
 
     fun undo() {
@@ -169,8 +205,9 @@ fun CodeEditorDialog(
                     fileName = fileName,
                     language = syntaxLanguage(fileName),
                     fileEncoding = fileEncoding,
-                    canUndo = undoStack.isNotEmpty(),
-                    canRedo = redoStack.isNotEmpty(),
+                    canUndo = !readOnly && undoStack.isNotEmpty(),
+                    canRedo = !readOnly && redoStack.isNotEmpty(),
+                    canFormat = !readOnly && utils.CodeFormatter.canFormat(fileName),
                     showEncodingMenu = showEncodingMenu,
                     encodingEnabled = !hasChanges,
                     onShowEncodingMenu = { showEncodingMenu = it },
@@ -178,8 +215,45 @@ fun CodeEditorDialog(
                     onUndo = ::undo,
                     onRedo = ::redo,
                     onFind = { showFind = !showFind },
+                    onGoToLine = { showGoToLine = !showGoToLine },
+                    onFormat = ::formatContent,
                     onDismiss = ::requestClose
                 )
+
+                formatError?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = FluentTheme.typography.caption,
+                        color = FluentTheme.colors.system.critical,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
+
+                if (showGoToLine) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = goToLineText,
+                            onValueChange = { if (it.all(Char::isDigit)) goToLineText = it },
+                            label = { Text(strings.editorLineNumberLabel) },
+                            singleLine = true,
+                            modifier = Modifier.width(180.dp)
+                        )
+                        Button(
+                            enabled = goToLineText.toIntOrNull() != null,
+                            onClick = {
+                                goToLineText.toIntOrNull()?.let(::goToLine)
+                                showGoToLine = false
+                            }
+                        ) { Text(strings.editorGoToLine) }
+                        IconButton(onClick = { showGoToLine = false }) {
+                            Icon(Icons.Regular.Dismiss, strings.editorClose)
+                        }
+                    }
+                }
 
                 if (showFind) {
                     FindReplaceBar(
@@ -237,7 +311,8 @@ fun CodeEditorDialog(
                                                 event.isCtrlPressed && event.key == Key.Z -> { undo(); true }
                                                 event.isCtrlPressed && event.key == Key.Y -> { redo(); true }
                                                 event.isCtrlPressed && event.key == Key.F -> { showFind = true; true }
-                                                event.key == Key.Tab -> {
+                                                event.isCtrlPressed && event.key == Key.G -> { showGoToLine = !showGoToLine; true }
+                                                event.key == Key.Tab && !readOnly -> {
                                                     val selection = value.selection
                                                     val next = value.text.replaceRange(selection.min, selection.max, "    ")
                                                     commit(TextFieldValue(next, androidx.compose.ui.text.TextRange(selection.min + 4)))
@@ -253,9 +328,9 @@ fun CodeEditorDialog(
                                         lineHeight = lineHeight
                                     ),
                                     cursorBrush = SolidColor(FluentTheme.colors.text.accent.primary),
-                                    visualTransformation = { input ->
+                                    visualTransformation = {
                                         androidx.compose.ui.text.input.TransformedText(
-                                            highlightedText(input.text, fileName, colors),
+                                            cachedHighlighted,
                                             androidx.compose.ui.text.input.OffsetMapping.Identity
                                         )
                                     }
@@ -312,6 +387,7 @@ private fun EditorToolbar(
     fileEncoding: String,
     canUndo: Boolean,
     canRedo: Boolean,
+    canFormat: Boolean,
     showEncodingMenu: Boolean,
     encodingEnabled: Boolean,
     onShowEncodingMenu: (Boolean) -> Unit,
@@ -319,6 +395,8 @@ private fun EditorToolbar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onFind: () -> Unit,
+    onGoToLine: () -> Unit,
+    onFormat: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings by StringsManager.strings.collectAsState()
@@ -331,6 +409,10 @@ private fun EditorToolbar(
                 Text(fileName, style = FluentTheme.typography.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(language, style = FluentTheme.typography.caption, color = FluentTheme.colors.text.accent.primary)
             }
+            if (canFormat) {
+                TextButton(onClick = onFormat) { Text(strings.editorFormatCode) }
+            }
+            TextButton(onClick = onGoToLine) { Text(strings.editorGoToLine) }
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Regular.ArrowUndo, strings.editorUndo) }
             IconButton(onClick = onRedo, enabled = canRedo) { Icon(Icons.Regular.ArrowRedo, strings.editorRedo) }
             IconButton(onClick = onFind) { Icon(Icons.Regular.Search, strings.editorFind) }

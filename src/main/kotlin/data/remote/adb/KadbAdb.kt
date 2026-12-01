@@ -197,35 +197,87 @@ class KadbAdb(
         }.flowOn(Dispatchers.IO)
     }
 
+    override fun logcatFlow(adbDevice: AdbDevice): Flow<String> {
+        val address = endpoint(adbDevice.deviceId) ?: return cli.logcatFlow(adbDevice)
+        return kotlinx.coroutines.flow.channelFlow {
+            val client = Kadb.create(address.first, address.second, connectTimeout = 5000, socketTimeout = 0)
+            val stream = client.open("exec:logcat -v threadtime")
+            val cancellationHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion {
+                runCatching { stream.close() }
+                runCatching { client.close() }
+            }
+            try {
+                stream.source.inputStream().bufferedReader().use { reader ->
+                    while (true) {
+                        ensureActive()
+                        val line = reader.readLine() ?: break
+                        send(line)
+                    }
+                }
+            } finally {
+                cancellationHandle?.dispose()
+                runCatching { stream.close() }
+                runCatching { client.close() }
+            }
+        }.flowOn(Dispatchers.IO)
+    }
+
+    private class TransferCounter(var transferred: Long = 0L, val totalBytes: Long = 0L)
+
+    private fun computeLocalSize(source: File): Long {
+        if (source.isFile) return source.length()
+        if (!source.isDirectory) return 0L
+        return source.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun computeRemoteSize(client: Kadb, remotePath: String): Long {
+        val out = client.shell("find ${shellQuote(remotePath)} -type f -exec stat -c '%s' {} + 2>/dev/null").output
+        return out.lineSequence().mapNotNull { it.trim().toLongOrNull() }.sum()
+    }
+
     private fun upload(
         client: Kadb,
         source: File,
         requestedPath: String,
         progress: AdbTransferProgress? = null,
         resolveDirectory: Boolean = true,
+        counter: TransferCounter? = null,
         cleanup: (String) -> Unit
     ) {
         require(source.exists()) { "Upload source does not exist: $source" }
+        val activeCounter = counter ?: TransferCounter(
+            totalBytes = if (progress != null) computeLocalSize(source).coerceAtLeast(1L) else 0L
+        )
         val remoteIsDirectory = resolveDirectory && client.shell("test -d ${shellQuote(requestedPath)}").exitCode == 0
         val target = if (remoteIsDirectory) requestedPath.trimEnd('/') + "/" + source.name else requestedPath
         if (source.isDirectory) {
             check(client.shell("mkdir -p ${shellQuote(target)}").exitCode == 0) { "Cannot create $target" }
             val children = source.listFiles() ?: error("Cannot read $source")
-            children.forEach { upload(client, it, target.trimEnd('/') + "/" + it.name, resolveDirectory = false, cleanup = cleanup) }
+            children.forEach {
+                upload(
+                    client = client,
+                    source = it,
+                    requestedPath = target.trimEnd('/') + "/" + it.name,
+                    progress = progress,
+                    resolveDirectory = false,
+                    counter = activeCounter,
+                    cleanup = cleanup
+                )
+            }
             return
         }
         val parent = target.substringBeforeLast('/', ".").ifEmpty { "/" }
         val stagedPath = parent.trimEnd('/') + "/.afm-kadb-${UUID.randomUUID()}"
         var committed = false
         try {
-            var transferred = 0L
             source.source().use { input ->
                 val counting = object : ForwardingSource(input) {
                     override fun read(sink: Buffer, byteCount: Long): Long {
                         val count = super.read(sink, byteCount)
                         if (count > 0) {
-                            transferred += count
-                            progress?.onProgress((transferred * 100 / source.length().coerceAtLeast(1)).toInt().coerceIn(0, 99))
+                            activeCounter.transferred += count
+                            val denom = activeCounter.totalBytes.coerceAtLeast(source.length()).coerceAtLeast(1L)
+                            progress?.onProgress((activeCounter.transferred * 100 / denom).toInt().coerceIn(0, 99))
                         }
                         return count
                     }
@@ -251,29 +303,41 @@ class KadbAdb(
         remotePath: String,
         requestedFile: File,
         progress: AdbTransferProgress? = null,
-        resolveDirectory: Boolean = true
+        resolveDirectory: Boolean = true,
+        counter: TransferCounter? = null
     ) {
         val stat = client.openSync().use { it.lstat(remotePath) }
         val target = if (resolveDirectory && requestedFile.isDirectory) File(requestedFile, remotePath.trimEnd('/').substringAfterLast('/')) else requestedFile
         if (stat.mode and 61440 == 16384) {
+            val activeCounter = counter ?: TransferCounter(
+                totalBytes = if (progress != null) computeRemoteSize(client, remotePath).coerceAtLeast(1L) else 0L
+            )
             check(target.isDirectory || target.mkdirs()) { "Cannot create $target" }
             val entries = client.openSync().use { it.list(remotePath) }
             entries.filterNot { it.name == "." || it.name == ".." }.forEach {
                 require(it.name.isNotEmpty() && '/' !in it.name && '\\' !in it.name) { "Invalid remote entry name" }
-                download(client, remotePath.trimEnd('/') + "/" + it.name, File(target, it.name), resolveDirectory = false)
+                download(
+                    client = client,
+                    remotePath = remotePath.trimEnd('/') + "/" + it.name,
+                    requestedFile = File(target, it.name),
+                    progress = progress,
+                    resolveDirectory = false,
+                    counter = activeCounter
+                )
             }
             return
         }
+        val activeCounter = counter ?: TransferCounter(totalBytes = stat.size.coerceAtLeast(1L))
         target.absoluteFile.parentFile?.mkdirs()
         val temporary = File.createTempFile(".kadb-", ".part", target.absoluteFile.parentFile)
         try {
-            var transferred = 0L
             temporary.sink().use { output ->
                 val counting = object : ForwardingSink(output) {
                     override fun write(source: Buffer, byteCount: Long) {
                         super.write(source, byteCount)
-                        transferred += byteCount
-                        progress?.onProgress((transferred * 100 / stat.size.coerceAtLeast(1)).toInt().coerceIn(0, 99))
+                        activeCounter.transferred += byteCount
+                        val denom = activeCounter.totalBytes.coerceAtLeast(stat.size).coerceAtLeast(1L)
+                        progress?.onProgress((activeCounter.transferred * 100 / denom).toInt().coerceIn(0, 99))
                     }
                 }
                 client.pull(counting, remotePath)

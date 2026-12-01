@@ -29,4 +29,17 @@ class FileUtilsTest {
         val sortedByDate = files.sortedBy { it.modifiedEpochSeconds }
         assertEquals(listOf("newer.bin", "large.bin", "folder"), sortedByDate.map { it.fileName })
     }
+
+    @Test
+    fun `stat parser strips dot-slash prefix and sortFiles orders uniformly`() {
+        val parsed = FileUtils.parseStatOutput(
+            listOf(
+                "regular file|-rw-r--r--|1|shell|shell|100|10|./b.txt|./b.txt",
+                "directory|drwxr-xr-x|2|shell|shell|4096|20|./a_dir|./a_dir"
+            )
+        )
+        assertEquals(listOf("b.txt", "a_dir"), parsed.map { it.fileName })
+        assertEquals(listOf("a_dir", "b.txt"), FileUtils.sortFiles(parsed, SortType.TYPE_ASC).map { it.fileName })
+        assertEquals(listOf("b.txt", "a_dir"), FileUtils.sortFiles(parsed, SortType.NAME_DESC).map { it.fileName })
+    }
 }

@@ -21,18 +21,29 @@ object StringsManager {
     private val _language = MutableStateFlow(Language.ZH)
     val language: StateFlow<Language> = _language.asStateFlow()
 
-    fun setLanguage(language: Language) {
+    fun setLanguage(language: Language, persist: Boolean = true) {
         currentLanguage = language
         _language.value = language
         _strings.value = when (language) {
             Language.ZH -> ZhStrings()
             Language.EN -> EnStrings()
         }
+        if (persist) {
+            AppSettings.languageCode = language.code
+        }
     }
 
     fun init() {
-        val systemLanguage = Locale.getDefault().language
-        setLanguage(if (systemLanguage == "zh") Language.ZH else Language.EN)
+        val saved = AppSettings.languageCode
+        val resolved = when (saved) {
+            Language.ZH.code -> Language.ZH
+            Language.EN.code -> Language.EN
+            else -> {
+                val systemLanguage = Locale.getDefault().language
+                if (systemLanguage == "zh") Language.ZH else Language.EN
+            }
+        }
+        setLanguage(resolved, persist = false)
     }
 
     fun getCurrentLanguage(): Language = currentLanguage

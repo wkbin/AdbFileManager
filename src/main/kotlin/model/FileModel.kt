@@ -135,7 +135,8 @@ object FileUtils {
             val permissions = tokens[1]
             val size = tokens[5].toLongOrNull() ?: 0
             val timestamp = tokens[6]
-            val name = tokens[7]
+            val rawName = tokens[7]
+            val name = rawName.removePrefix("./")
 
             val isDir = type.contains("directory", ignoreCase = true)
             val isLink = type.contains("symbolic link", ignoreCase = true)
@@ -160,6 +161,23 @@ object FileUtils {
                 link = linkPath,
                 permissions = permissions
             )
+        }
+    }
+
+    fun sortFiles(items: List<FileItem>, sortType: SortType): List<FileItem> {
+        return when (sortType) {
+            SortType.NAME_ASC -> items.sortedBy { it.fileName.lowercase() }
+            SortType.NAME_DESC -> items.sortedByDescending { it.fileName.lowercase() }
+            SortType.TYPE_ASC -> items.sortedWith(
+                compareByDescending<FileItem> { it.isDir }.thenBy { it.fileName.lowercase() }
+            )
+            SortType.TYPE_DESC -> items.sortedWith(
+                compareBy<FileItem> { it.isDir }.thenByDescending { it.fileName.lowercase() }
+            )
+            SortType.DATE_ASC -> items.sortedBy { it.modifiedEpochSeconds }
+            SortType.DATE_DESC -> items.sortedByDescending { it.modifiedEpochSeconds }
+            SortType.SIZE_ASC -> items.sortedBy { it.sizeBytes }
+            SortType.SIZE_DESC -> items.sortedByDescending { it.sizeBytes }
         }
     }
 }

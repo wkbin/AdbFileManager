@@ -59,6 +59,7 @@ fun SettingsDialog(
     var defaultExportDir by remember(visible) { mutableStateOf(AppSettings.defaultExportDir) }
     var showHiddenFiles by remember(visible) { mutableStateOf(AppSettings.showHiddenFiles) }
     var defaultSortType by remember(visible) { mutableStateOf(AppSettings.defaultSortType) }
+    var showSortDropdown by remember { mutableStateOf(false) }
     var scrcpyMaxFps by remember(visible) { mutableStateOf(AppSettings.scrcpyMaxFps.toString()) }
     var scrcpyBitrate by remember(visible) { mutableStateOf(AppSettings.scrcpyBitrate.toString()) }
     var scrcpyTurnScreenOff by remember(visible) { mutableStateOf(AppSettings.scrcpyTurnScreenOff) }
@@ -109,13 +110,13 @@ fun SettingsDialog(
                     )
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "应用设置",
+                        text = strings.settingsTitle,
                         style = FluentTheme.typography.subtitle,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Regular.Dismiss, contentDescription = "关闭")
+                        Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
                     }
                 }
 
@@ -130,14 +131,14 @@ fun SettingsDialog(
                 ) {
                     // ── ADB Configuration ──────────────────────────────────
                     Text(
-                        text = "ADB 运行与版本配置",
+                        text = strings.settingsAdbSection,
                         style = FluentTheme.typography.bodyStrong,
                         fontWeight = FontWeight.Bold,
                         color = FluentTheme.colors.text.accent.primary
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "选择 ADB 服务的执行源。可使用内置经过兼容性适配的版本，或指定系统自备版本。",
+                        text = strings.settingsAdbSectionDesc,
                         style = FluentTheme.typography.caption,
                         color = FluentTheme.colors.text.text.secondary
                     )
@@ -173,15 +174,19 @@ fun SettingsDialog(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = mode.displayName,
+                                        text = when (mode) {
+                                            AdbMode.BUNDLED -> strings.adbModeBundled
+                                            AdbMode.CUSTOM -> strings.adbModeCustom
+                                            AdbMode.SYSTEM -> strings.adbModeSystem
+                                        },
                                         style = FluentTheme.typography.body,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                     Text(
                                         text = when (mode) {
-                                            AdbMode.BUNDLED -> "使用应用内置自带的 ADB 运行时 ($bundledAdbPath)"
-                                            AdbMode.CUSTOM -> "手动选择自定义的 adb 或 adb.exe 绝对路径"
-                                            AdbMode.SYSTEM -> "直接通过系统全局 PATH 环境变量调用 adb"
+                                            AdbMode.BUNDLED -> strings.settingsAdbBundledDesc(bundledAdbPath)
+                                            AdbMode.CUSTOM -> strings.settingsAdbCustomDesc
+                                            AdbMode.SYSTEM -> strings.settingsAdbSystemDesc
                                         },
                                         style = FluentTheme.typography.caption,
                                         color = FluentTheme.colors.text.text.secondary
@@ -214,8 +219,8 @@ fun SettingsDialog(
                             OutlinedTextField(
                                 value = customPath,
                                 onValueChange = { customPath = it },
-                                label = { Text("自定义 ADB 可执行文件路径") },
-                                placeholder = { Text("例如 C:\\platform-tools\\adb.exe 或 /usr/bin/adb") },
+                                label = { Text(strings.settingsAdbCustomLabel) },
+                                placeholder = { Text(strings.settingsAdbCustomPlaceholder) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -223,7 +228,7 @@ fun SettingsDialog(
                             FilledTonalButton(
                                 onClick = {
                                     val chooser = JFileChooser().apply {
-                                        dialogTitle = "选择 adb 可执行文件"
+                                        dialogTitle = strings.settingsAdbCustomLabel
                                         fileSelectionMode = JFileChooser.FILES_ONLY
                                     }
                                     if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
@@ -233,7 +238,7 @@ fun SettingsDialog(
                             ) {
                                 Icon(Icons.Regular.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("浏览...")
+                                Text(strings.settingsBrowse)
                             }
                         }
                     }
@@ -263,7 +268,7 @@ fun SettingsDialog(
                                 Icon(Icons.Regular.CheckmarkCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text("测试 ADB 状态与版本")
+                            Text(strings.settingsTestAdb)
                         }
                     }
 
@@ -284,7 +289,7 @@ fun SettingsDialog(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = if (success) "ADB 测试通过，服务正常" else "ADB 测试失败",
+                                        text = if (success) strings.settingsTestPassed else strings.settingsTestFailed,
                                         fontWeight = FontWeight.Bold,
                                         style = FluentTheme.typography.body,
                                         color = if (success) FluentTheme.colors.system.success else FluentTheme.colors.system.critical
@@ -307,7 +312,7 @@ fun SettingsDialog(
 
                     // ── General Preferences ────────────────────────────────
                     Text(
-                        text = "通用与导出偏好",
+                        text = strings.settingsGeneralSection,
                         style = FluentTheme.typography.bodyStrong,
                         fontWeight = FontWeight.Bold,
                         color = FluentTheme.colors.text.accent.primary
@@ -322,7 +327,7 @@ fun SettingsDialog(
                         OutlinedTextField(
                             value = defaultExportDir,
                             onValueChange = { defaultExportDir = it },
-                            label = { Text("默认下载/导出目录") },
+                            label = { Text(strings.settingsDefaultExportDir) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -330,7 +335,7 @@ fun SettingsDialog(
                         FilledTonalButton(
                             onClick = {
                                 val chooser = JFileChooser().apply {
-                                    dialogTitle = "选择默认导出目录"
+                                    dialogTitle = strings.settingsDefaultExportDir
                                     fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                                     selectedFile = File(defaultExportDir)
                                 }
@@ -341,7 +346,7 @@ fun SettingsDialog(
                         ) {
                             Icon(Icons.Regular.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("更改...")
+                            Text(strings.settingsChange)
                         }
                     }
 
@@ -360,8 +365,8 @@ fun SettingsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("显示隐藏文件", style = FluentTheme.typography.body, fontWeight = FontWeight.Medium)
-                                Text("列出以点 (.) 开头的隐藏文件与文件夹", style = FluentTheme.typography.caption, color = FluentTheme.colors.text.text.secondary)
+                                Text(strings.settingsShowHidden, style = FluentTheme.typography.body, fontWeight = FontWeight.Medium)
+                                Text(strings.settingsShowHiddenDesc, style = FluentTheme.typography.caption, color = FluentTheme.colors.text.text.secondary)
                             }
                             Switch(
                                 checked = showHiddenFiles,
@@ -370,19 +375,52 @@ fun SettingsDialog(
                         }
                     }
 
+                    Spacer(Modifier.height(14.dp))
+
+                    // Default sort type selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.settingsDefaultSort, style = FluentTheme.typography.body, fontWeight = FontWeight.Medium)
+                            Text(strings.settingsDefaultSortDesc, style = FluentTheme.typography.caption, color = FluentTheme.colors.text.text.secondary)
+                        }
+                        Box {
+                            OutlinedButton(onClick = { showSortDropdown = true }) {
+                                Text(defaultSortType.localizedName(strings))
+                            }
+                            DropdownMenu(
+                                expanded = showSortDropdown,
+                                onDismissRequest = { showSortDropdown = false }
+                            ) {
+                                model.SortType.entries.forEach { type ->
+                                    DropdownMenuItem(
+                                        text = { Text(type.localizedName(strings)) },
+                                        onClick = {
+                                            defaultSortType = type
+                                            showSortDropdown = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(24.dp))
                     HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                     Spacer(Modifier.height(16.dp))
 
                     Text(
-                        text = "Scrcpy 投屏配置",
+                        text = strings.settingsScrcpySection,
                         style = FluentTheme.typography.bodyStrong,
                         fontWeight = FontWeight.Bold,
                         color = FluentTheme.colors.text.accent.primary
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "留空自定义路径时，首次投屏会自动下载官方最新版本。",
+                        text = strings.settingsScrcpyDesc,
                         style = FluentTheme.typography.caption,
                         color = FluentTheme.colors.text.text.secondary
                     )
@@ -397,7 +435,7 @@ fun SettingsDialog(
                             onValueChange = { value ->
                                 if (value.all(Char::isDigit) && value.length <= 3) scrcpyBitrate = value
                             },
-                            label = { Text("最大码率 (Mbps，0=默认)") },
+                            label = { Text(strings.settingsScrcpyBitrate) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -406,7 +444,7 @@ fun SettingsDialog(
                             onValueChange = { value ->
                                 if (value.all(Char::isDigit) && value.length <= 3) scrcpyMaxFps = value
                             },
-                            label = { Text("最大帧率 (0=默认)") },
+                            label = { Text(strings.settingsScrcpyMaxFps) },
                             singleLine = true,
                             isError = (scrcpyMaxFps.toIntOrNull() ?: 0) !in 0..120,
                             modifier = Modifier.weight(1f)
@@ -419,13 +457,13 @@ fun SettingsDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ScrcpySettingSwitch(
-                            title = "投屏时关闭设备屏幕",
+                            title = strings.settingsScrcpyTurnOff,
                             checked = scrcpyTurnScreenOff,
                             onCheckedChange = { scrcpyTurnScreenOff = it },
                             modifier = Modifier.weight(1f)
                         )
                         ScrcpySettingSwitch(
-                            title = "投屏期间保持常亮",
+                            title = strings.settingsScrcpyStayAwake,
                             checked = scrcpyStayAwake,
                             onCheckedChange = { scrcpyStayAwake = it },
                             modifier = Modifier.weight(1f)
@@ -440,7 +478,7 @@ fun SettingsDialog(
                         OutlinedTextField(
                             value = scrcpyCustomPath,
                             onValueChange = { scrcpyCustomPath = it },
-                            label = { Text("手动指定 scrcpy 路径（可选）") },
+                            label = { Text(strings.settingsScrcpyCustomPath) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -448,7 +486,7 @@ fun SettingsDialog(
                         FilledTonalButton(
                             onClick = {
                                 val chooser = JFileChooser().apply {
-                                    dialogTitle = "选择 scrcpy 可执行文件"
+                                    dialogTitle = strings.settingsScrcpyCustomPath
                                     fileSelectionMode = JFileChooser.FILES_ONLY
                                     scrcpyCustomPath.takeIf(String::isNotBlank)?.let { selectedFile = File(it) }
                                 }
@@ -459,7 +497,7 @@ fun SettingsDialog(
                         ) {
                             Icon(Icons.Regular.FolderOpen, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("浏览")
+                            Text(strings.settingsBrowse)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -468,13 +506,13 @@ fun SettingsDialog(
                         enabled = !isUpdatingScrcpy,
                         onClick = {
                             isUpdatingScrcpy = true
-                            scrcpyUpdateStatus = "正在检查最新版本…"
+                            scrcpyUpdateStatus = "Checking..."
                             coroutineScope.launch {
                                 runCatching {
                                     ScrcpyManager.forceUpdate(
                                         onProgress = { progress ->
                                             coroutineScope.launch {
-                                                scrcpyUpdateStatus = "正在下载… ${(progress.fraction * 100).toInt()}%"
+                                                scrcpyUpdateStatus = "${(progress.fraction * 100).toInt()}%"
                                             }
                                         },
                                         onStatusText = { status ->
@@ -482,9 +520,9 @@ fun SettingsDialog(
                                         }
                                     )
                                 }.onSuccess {
-                                    scrcpyUpdateStatus = "scrcpy 已更新并可供下次投屏使用"
+                                    scrcpyUpdateStatus = "scrcpy ready"
                                 }.onFailure {
-                                    scrcpyUpdateStatus = "更新失败：${it.message ?: "未知错误"}"
+                                    scrcpyUpdateStatus = "${it.message ?: "Error"}"
                                 }
                                 isUpdatingScrcpy = false
                             }
@@ -496,7 +534,7 @@ fun SettingsDialog(
                             Icon(Icons.Regular.CloudArrowDown, contentDescription = null, Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("重新下载 scrcpy（强制检查）")
+                        Text(strings.settingsScrcpyRedownload)
                     }
                     scrcpyUpdateStatus?.let { status ->
                         Spacer(Modifier.height(8.dp))
@@ -539,12 +577,12 @@ fun SettingsDialog(
                     ) {
                         Icon(Icons.Regular.ArrowSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("恢复默认")
+                        Text(strings.settingsResetDefaults)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = onDismiss) {
-                            Text("取消")
+                            Text(strings.fileCancel)
                         }
                         Button(
                             onClick = {
@@ -565,7 +603,7 @@ fun SettingsDialog(
                         ) {
                             Icon(Icons.Regular.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("保存设置")
+                            Text(strings.settingsSave)
                         }
                     }
                 }

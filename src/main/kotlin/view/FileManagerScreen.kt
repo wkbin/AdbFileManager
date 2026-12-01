@@ -10,6 +10,7 @@ import io.github.composefluent.icons.regular.Apps
 import io.github.composefluent.icons.regular.ArrowClockwise
 import io.github.composefluent.icons.regular.ArrowDownload
 import io.github.composefluent.icons.regular.ArrowLeft
+import io.github.composefluent.icons.regular.ArrowRight
 import io.github.composefluent.icons.regular.ArrowSort
 import io.github.composefluent.icons.filled.Bookmark
 import io.github.composefluent.icons.regular.Bookmark
@@ -18,13 +19,18 @@ import io.github.composefluent.icons.regular.Cast
 import io.github.composefluent.icons.regular.CheckboxChecked
 import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.ClipboardPaste
+import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.DocumentAdd
 import io.github.composefluent.icons.regular.FolderAdd
 import io.github.composefluent.icons.regular.FolderArrowRight
+import io.github.composefluent.icons.regular.FolderOpen
 import io.github.composefluent.icons.regular.Info
+import io.github.composefluent.icons.regular.LockClosed
+import io.github.composefluent.icons.regular.Record
 import io.github.composefluent.icons.regular.Search
 import io.github.composefluent.icons.regular.SelectAllOff
+import io.github.composefluent.icons.regular.Stop
 
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Text
@@ -58,14 +64,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
+import model.AppSettings
 import model.Bookmark
 import model.FileItem
+import model.RemoteAccessMode
 import model.SortType
 import model.StringsManager
 import model.copyDroppedFilesToDirectory
 import model.isLikelyWritableLocalDirectory
 import model.FileManagerLayoutPreferences
 import org.koin.compose.viewmodel.koinViewModel
+import view.components.ApkPreviewDialog
+import view.components.ArchivePreviewDialog
 import view.components.CreateDirectoryDialog
 import view.components.CreateFileDialog
 import view.components.EmptyView
@@ -76,9 +86,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.key.*
 import view.components.FileListItem
 import view.components.LoadingView
+import view.components.LogcatDialog
 import view.components.ChangePermissionsDialog
 import view.components.RenameDialog
-import view.components.TransferProgressDialog
+import view.components.TransferQueueBar
 import view.components.PathNavigator
 import view.components.toast.ToastModel
 import view.components.toast.ToastUI
@@ -103,7 +114,10 @@ import java.io.File
 import javax.swing.JFileChooser
 
 @Composable
-fun FileManagerScreen(onOpenSettings: () -> Unit = {}) {
+fun FileManagerScreen(
+    settingsVersion: Int = 0,
+    onOpenSettings: () -> Unit = {}
+) {
     val remoteViewModel = koinViewModel<FileManagerViewModel>(key = "remote-file-pane")
     var activePane by remember { mutableStateOf(FilePaneSide.LEFT) }
     var localDirectory by remember { mutableStateOf(File(System.getProperty("user.home"))) }
@@ -112,50 +126,74 @@ fun FileManagerScreen(onOpenSettings: () -> Unit = {}) {
         mutableStateOf(FileManagerLayoutPreferences.isLocalPaneCollapsed())
     }
     val strings by StringsManager.strings.collectAsState()
+    val transferTasks by remoteViewModel.transferTasks.collectAsState()
+    val transferQueueExpanded by remoteViewModel.transferQueueExpanded.collectAsState()
 
     LaunchedEffect(remoteViewModel) {
-        remoteViewModel.dispatch(FileManagerIntent.ResetDirectory("storage/emulated/0"))
+        val initialRemote = AppSettings.lastRemoteDir.trim().removePrefix("/").ifEmpty { "storage/emulated/0" }
+        remoteViewModel.dispatch(FileManagerIntent.ResetDirectory(initialRemote))
     }
 
-    Row(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-        val localPaneModifier = if (localPaneCollapsed) {
-            Modifier.width(48.dp).fillMaxHeight()
-        } else {
-            Modifier.weight(1f).fillMaxSize()
+    LaunchedEffect(settingsVersion) {
+        if (settingsVersion > 0) {
+            remoteViewModel.reloadPreferences()
         }
-        LocalFilePane(
-            isActive = activePane == FilePaneSide.LEFT,
-            onActivate = { activePane = FilePaneSide.LEFT },
-            onPathChanged = { localDirectory = it },
-            onCopyToRemote = { files ->
-                remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
-            },
-            onDropFromRemote = { files, destination ->
-                copyDroppedFilesToDirectory(files, destination)
-                localRefreshVersion++
-            },
-            refreshVersion = localRefreshVersion,
-            collapsed = localPaneCollapsed,
-            onCollapsedChange = { collapsed ->
-                localPaneCollapsed = collapsed
-                FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
-            },
-            modifier = localPaneModifier
-        )
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
-            thickness = 1.dp,
-            color = FluentTheme.colors.stroke.divider.default
-        )
-        FileManagerPane(
-            viewModel = remoteViewModel,
-            paneTitle = strings.panelRight,
-            localDirectory = localDirectory,
-            isActive = activePane == FilePaneSide.RIGHT,
-            onActivate = { activePane = FilePaneSide.RIGHT },
-            onLocalFilesChanged = { localRefreshVersion++ },
-            onOpenSettings = onOpenSettings,
-            modifier = Modifier.weight(1f).fillMaxSize()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.weight(1f).fillMaxWidth().padding(6.dp)) {
+            val localPaneModifier = if (localPaneCollapsed) {
+                Modifier.width(48.dp).fillMaxHeight()
+            } else {
+                Modifier.weight(1f).fillMaxSize()
+            }
+            LocalFilePane(
+                isActive = activePane == FilePaneSide.LEFT,
+                onActivate = { activePane = FilePaneSide.LEFT },
+                onPathChanged = { localDirectory = it },
+                onCopyToRemote = { files ->
+                    remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
+                },
+                onDropFromRemote = { files, destination ->
+                    copyDroppedFilesToDirectory(files, destination)
+                    localRefreshVersion++
+                },
+                refreshVersion = localRefreshVersion,
+                collapsed = localPaneCollapsed,
+                onCollapsedChange = { collapsed ->
+                    localPaneCollapsed = collapsed
+                    FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
+                },
+                settingsVersion = settingsVersion,
+                onInstallLocalApk = { apkFile ->
+                    remoteViewModel.dispatch(FileManagerIntent.InspectLocalApk(apkFile))
+                },
+                modifier = localPaneModifier
+            )
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+                thickness = 1.dp,
+                color = FluentTheme.colors.stroke.divider.default
+            )
+            FileManagerPane(
+                viewModel = remoteViewModel,
+                paneTitle = strings.panelRight,
+                localDirectory = localDirectory,
+                isActive = activePane == FilePaneSide.RIGHT,
+                onActivate = { activePane = FilePaneSide.RIGHT },
+                onLocalFilesChanged = { localRefreshVersion++ },
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier.weight(1f).fillMaxSize()
+            )
+        }
+
+        TransferQueueBar(
+            tasks = transferTasks,
+            expanded = transferQueueExpanded,
+            onToggleExpand = { remoteViewModel.dispatch(FileManagerIntent.ToggleTransferQueueExpanded) },
+            onCancelTask = { remoteViewModel.dispatch(FileManagerIntent.CancelTransferTask(it)) },
+            onRetryTask = { remoteViewModel.dispatch(FileManagerIntent.RetryTransferTask(it)) },
+            onClearFinished = { remoteViewModel.dispatch(FileManagerIntent.ClearFinishedTransfers) }
         )
     }
 }
@@ -251,23 +289,120 @@ private fun FileManagerPane(
         color = FluentTheme.colors.background.solid.tertiary
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            var showQuickPathsMenu by remember { mutableStateOf(false) }
+            var showAccessModeMenu by remember { mutableStateOf(false) }
+            var showRunAsPrompt by remember { mutableStateOf(false) }
+            var runAsPackageDraft by remember(state.runAsPackage) { mutableStateOf(state.runAsPackage) }
+
             Surface(
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onActivate),
-                color = if (isActive) FluentTheme.colors.subtleFill.secondary else FluentTheme.colors.subtleFill.secondary
+                color = FluentTheme.colors.subtleFill.secondary
             ) {
-                Text(
-                    text = paneTitle,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    style = FluentTheme.typography.bodyStrong,
-                    color = if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = paneTitle,
+                        style = FluentTheme.typography.bodyStrong,
+                        color = if (isActive) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        TextButton(onClick = { showAccessModeMenu = true }) {
+                            Icon(Icons.Regular.LockClosed, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when (state.accessMode) {
+                                    RemoteAccessMode.STANDARD -> strings.accessModeStandard
+                                    RemoteAccessMode.ROOT_SU -> strings.accessModeRoot
+                                    RemoteAccessMode.RUN_AS -> state.runAsPackage.ifBlank { strings.accessModeRunAs }
+                                },
+                                style = FluentTheme.typography.caption
+                            )
+                        }
+                        DropdownMenu(showAccessModeMenu, onDismissRequest = { showAccessModeMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(strings.accessModeStandard) },
+                                onClick = {
+                                    showAccessModeMenu = false
+                                    viewModel.dispatch(FileManagerIntent.SetAccessMode(RemoteAccessMode.STANDARD))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.accessModeRoot) },
+                                onClick = {
+                                    showAccessModeMenu = false
+                                    viewModel.dispatch(FileManagerIntent.SetAccessMode(RemoteAccessMode.ROOT_SU))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.accessModeRunAs) },
+                                onClick = {
+                                    showAccessModeMenu = false
+                                    showRunAsPrompt = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showRunAsPrompt) {
+                AlertDialog(
+                    onDismissRequest = { showRunAsPrompt = false },
+                    title = { Text(strings.accessModeRunAs) },
+                    text = {
+                        OutlinedTextField(
+                            value = runAsPackageDraft,
+                            onValueChange = { runAsPackageDraft = it },
+                            label = { Text(strings.runAsPackageLabel) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = runAsPackageDraft.isNotBlank(),
+                            onClick = {
+                                showRunAsPrompt = false
+                                viewModel.dispatch(
+                                    FileManagerIntent.SetAccessMode(
+                                        RemoteAccessMode.RUN_AS,
+                                        runAsPackageDraft.trim()
+                                    )
+                                )
+                            }
+                        ) { Text(strings.commonConfirm) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRunAsPrompt = false }) { Text(strings.fileCancel) }
+                    }
                 )
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                IconButton(
+                    onClick = { viewModel.dispatch(FileManagerIntent.NavigateBackHistory) },
+                    enabled = state.canNavigateBack,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Regular.ArrowLeft, contentDescription = strings.navBack, modifier = Modifier.size(16.dp))
+                }
+                IconButton(
+                    onClick = { viewModel.dispatch(FileManagerIntent.NavigateForwardHistory) },
+                    enabled = state.canNavigateForward,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Regular.ArrowRight, contentDescription = strings.navForward, modifier = Modifier.size(16.dp))
+                }
+
                 PathNavigator(
                     currentPath = viewModel.directoryList,
                     onPathClick = { index ->
@@ -281,7 +416,33 @@ private fun FileManagerPane(
                     modifier = Modifier.weight(1f)
                 )
 
-                // 书签按钮放在搜索旁边
+                Box {
+                    IconButton(
+                        onClick = { showQuickPathsMenu = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Regular.FolderOpen, contentDescription = strings.quickPathsTitle)
+                    }
+                    DropdownMenu(showQuickPathsMenu, onDismissRequest = { showQuickPathsMenu = false }) {
+                        listOf(
+                            "/storage/emulated/0",
+                            "/storage/emulated/0/Download",
+                            "/storage/emulated/0/DCIM/Camera",
+                            "/storage/emulated/0/Pictures",
+                            "/storage/emulated/0/Android/data",
+                            "/data/local/tmp"
+                        ).forEach { quickPath ->
+                            DropdownMenuItem(
+                                text = { Text(quickPath) },
+                                onClick = {
+                                    showQuickPathsMenu = false
+                                    viewModel.dispatch(FileManagerIntent.ResetDirectory(quickPath))
+                                }
+                            )
+                        }
+                    }
+                }
+
                 IconButton(
                     onClick = {
                         if (state.currentPathBookmarked) {
@@ -292,18 +453,17 @@ private fun FileManagerPane(
                             viewModel.dispatch(FileManagerIntent.RequestAddBookmarkDialog)
                         }
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = if (state.currentPathBookmarked) Icons.Filled.Bookmark else Icons.Regular.Bookmark,
-                         contentDescription = if (state.currentPathBookmarked) strings.removeBookmark else strings.addBookmark,
+                        contentDescription = if (state.currentPathBookmarked) strings.removeBookmark else strings.addBookmark,
                         tint = if (state.currentPathBookmarked) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary
                     )
                 }
-                // 搜索按钮放在路径导航旁边
                 IconButton(
                     onClick = { showSearch = true },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Regular.Search,
@@ -372,6 +532,9 @@ private fun FileManagerPane(
                 onMirrorClick = { viewModel.dispatch(FileManagerIntent.StartScreenMirror) },
                 onAppsClick = { viewModel.dispatch(FileManagerIntent.ShowAppManager) },
                 onScreenshotClick = { viewModel.dispatch(FileManagerIntent.TakeScreenshot) },
+                onScreenRecordClick = { viewModel.dispatch(FileManagerIntent.ToggleScreenRecord) },
+                isRecordingScreen = state.isRecordingScreen,
+                onLogcatClick = { viewModel.dispatch(FileManagerIntent.ShowLogcat) },
                 onClipboardClick = { viewModel.dispatch(FileManagerIntent.ShowClipboardDialog) },
                 otherPaneWritable = localDirectoryWritable,
                 compact = true
@@ -453,13 +616,13 @@ private fun FileManagerPane(
                     tint = FluentTheme.colors.system.critical
                 )
             },
-            title = { Text("批量删除") },
-            text = { Text("确定删除选中的 ${state.pendingBatchDeleteFiles.size} 个项目吗？此操作不可撤销。") },
+            title = { Text(strings.batchDeleteTitle) },
+            text = { Text(strings.batchDeleteMessage(state.pendingBatchDeleteFiles.size)) },
             confirmButton = {
                 Button(
                     onClick = { viewModel.dispatch(FileManagerIntent.BatchDeleteFiles) },
                     colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical)
-                ) { Text("删除") }
+                ) { Text(strings.fileDelete) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -477,6 +640,7 @@ private fun FileManagerPane(
             fileName = editorFileName,
             initialContent = editorContent,
             fileEncoding = state.fileEncoding,
+            readOnly = state.editorReadOnly,
             onEncodingChange = { encoding ->
                 viewModel.dispatch(FileManagerIntent.ChangeEncoding(encoding))
             },
@@ -485,6 +649,24 @@ private fun FileManagerPane(
             },
             onDismiss = {
                 viewModel.dispatch(FileManagerIntent.CloseEditor)
+            }
+        )
+    }
+
+    state.pendingLargeFileName?.let { largeName ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dispatch(FileManagerIntent.DismissLargeFilePrompt) },
+            title = { Text(strings.editorLargeFileTitle) },
+            text = { Text(strings.editorLargeFileMessage(state.pendingLargeFileSize)) },
+            confirmButton = {
+                Button(onClick = { viewModel.dispatch(FileManagerIntent.OpenTruncatedLargeFile(largeName)) }) {
+                    Text(strings.editorOpenTruncated)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dispatch(FileManagerIntent.DismissLargeFilePrompt) }) {
+                    Text(strings.fileCancel)
+                }
             }
         )
     }
@@ -601,18 +783,6 @@ private fun FileManagerPane(
         )
     }
 
-    TransferProgressDialog(
-        visible = state.showTransferDialog,
-        fileName = state.transferringFileName,
-        transferState = viewModel.transferProgress,
-        onDismiss = {
-            viewModel.dispatch(FileManagerIntent.EndTransfer)
-        },
-        onCancel = {
-            viewModel.dispatch(FileManagerIntent.EndTransfer)
-        }
-    )
-    
     SearchDialog(
         visible = showSearch,
         onDismiss = { showSearch = false },
@@ -624,15 +794,48 @@ private fun FileManagerPane(
         visible = state.showAppManager,
         appList = state.appList,
         isLoading = state.appListLoading,
+        currentFilter = state.appListFilter,
+        onFilterChange = { viewModel.dispatch(FileManagerIntent.ChangeAppListFilter(it)) },
         onRequestDetails = { viewModel.dispatch(FileManagerIntent.LoadAppDetails(it)) },
         onDismiss = { viewModel.dispatch(FileManagerIntent.DismissAppManager) },
         onUninstall = { viewModel.dispatch(FileManagerIntent.UninstallApp(it)) },
+        onBatchUninstall = { viewModel.dispatch(FileManagerIntent.BatchUninstallApps(it)) },
         onBackup = { pkg, dest ->
             viewModel.dispatch(FileManagerIntent.BackupApk(pkg, dest))
         },
+        onBatchBackup = { pkgs, dir ->
+            viewModel.dispatch(FileManagerIntent.BatchBackupApks(pkgs, dir))
+        },
         onLaunch = { viewModel.dispatch(FileManagerIntent.LaunchApp(it)) },
         onForceStop = { viewModel.dispatch(FileManagerIntent.ForceStopApp(it)) },
-        onClearData = { viewModel.dispatch(FileManagerIntent.ClearAppData(it)) }
+        onClearData = { viewModel.dispatch(FileManagerIntent.ClearAppData(it)) },
+        onSetEnabled = { pkg, enabled -> viewModel.dispatch(FileManagerIntent.SetAppEnabled(pkg, enabled)) },
+        onInspectLocalApk = { file -> viewModel.dispatch(FileManagerIntent.InspectLocalApk(file)) }
+    )
+
+    ApkPreviewDialog(
+        apkInfo = state.pendingApkPreview,
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissApkPreview) },
+        onInstall = { info -> viewModel.dispatch(FileManagerIntent.InstallLocalApk(info.localFile)) }
+    )
+
+    ArchivePreviewDialog(
+        visible = state.showArchivePreviewDialog,
+        archiveName = state.archivePreviewName ?: "",
+        entries = state.archiveEntries,
+        isLoading = state.isArchivePreviewLoading,
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissArchivePreview) },
+        onExtractEntry = { entryName -> viewModel.dispatch(FileManagerIntent.ExtractArchiveEntry(entryName)) }
+    )
+
+    LogcatDialog(
+        visible = state.showLogcatDialog,
+        logcatFlowProvider = { viewModel.logcatFlow() },
+        onClearDeviceLogcat = { viewModel.clearLogcat() },
+        onExportSuccess = { path ->
+            onLocalFilesChanged()
+        },
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissLogcat) }
     )
 
     DeviceInfoDialog(
@@ -646,6 +849,9 @@ private fun FileManagerPane(
 
     ClipboardDialog(
         visible = state.showClipboardDialog,
+        readClipboardText = state.clipboardReadText,
+        isReading = state.isReadingClipboard,
+        onReadClipboard = { viewModel.dispatch(FileManagerIntent.ReadClipboard) },
         onDismiss = { viewModel.dispatch(FileManagerIntent.DismissClipboardDialog) },
         onPush = { viewModel.dispatch(FileManagerIntent.PushClipboard(it)) }
     )
@@ -771,6 +977,9 @@ private fun FileToolBar(
     onMirrorClick: () -> Unit = {},
     onAppsClick: () -> Unit = {},
     onScreenshotClick: () -> Unit = {},
+    onScreenRecordClick: () -> Unit = {},
+    isRecordingScreen: Boolean = false,
+    onLogcatClick: () -> Unit = {},
     onClipboardClick: () -> Unit = {},
     compact: Boolean = false
 ) {
@@ -795,21 +1004,21 @@ private fun FileToolBar(
             ) {
                 if (selectionMode) {
                     Text(
-                        text = "已选择 $selectedCount 项",
+                        text = strings.commonSelectedCount(selectedCount),
                         style = FluentTheme.typography.bodyStrong,
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
                     ToolbarButton(
                         onClick = if (selectedCount == totalCount && totalCount > 0) onClearSelectionClick else onSelectAllClick,
                         icon = if (selectedCount == totalCount && totalCount > 0) Icons.Regular.SelectAllOff else Icons.Regular.CheckboxChecked,
-                        text = if (selectedCount == totalCount && totalCount > 0) "取消全选" else "全选",
+                        text = if (selectedCount == totalCount && totalCount > 0) strings.commonDeselectAll else strings.commonSelectAll,
                         tint = FluentTheme.colors.text.accent.primary,
                         compact = compact
                     )
                     ToolbarButton(
                         onClick = onBatchExportClick,
                         icon = Icons.Regular.ArrowDownload,
-                        text = "导出",
+                        text = strings.commonExport,
                         tint = FluentTheme.colors.text.accent.primary,
                         enabled = selectedCount > 0,
                         compact = compact
@@ -833,7 +1042,7 @@ private fun FileToolBar(
                     ToolbarButton(
                         onClick = onBatchDeleteClick,
                         icon = Icons.Regular.Delete,
-                        text = "删除",
+                        text = strings.fileDelete,
                         tint = FluentTheme.colors.system.critical,
                         enabled = selectedCount > 0,
                         compact = compact
@@ -841,7 +1050,7 @@ private fun FileToolBar(
                     ToolbarButton(
                         onClick = onToggleSelectionMode,
                         icon = Icons.Regular.SelectAllOff,
-                        text = "退出",
+                        text = strings.commonExit,
                         tint = FluentTheme.colors.text.text.secondary,
                         compact = compact
                     )
@@ -973,7 +1182,7 @@ private fun FileToolBar(
                     ) {
                         SortType.entries.forEach { sortType ->
                             DropdownMenuItem(
-                                text = { Text(sortType.displayName) },
+                                text = { Text(sortType.localizedName(strings)) },
                                 onClick = {
                                     onSortTypeChange(sortType)
                                     showSortMenu = false
@@ -995,14 +1204,14 @@ private fun FileToolBar(
                 ToolbarButton(
                     onClick = onRefreshClick,
                     icon = Icons.Regular.ArrowClockwise,
-                    text = "刷新",
+                    text = strings.commonRefresh,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
                 ToolbarButton(
                     onClick = onToggleSelectionMode,
                     icon = Icons.Regular.CheckboxChecked,
-                    text = "多选",
+                    text = strings.commonMultiSelect,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
@@ -1025,7 +1234,7 @@ private fun FileToolBar(
                 ToolbarButton(
                     onClick = onMirrorClick,
                     icon = Icons.Regular.Cast,
-                    text = "投屏",
+                    text = "Mirror",
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
@@ -1040,6 +1249,20 @@ private fun FileToolBar(
                     onClick = onScreenshotClick,
                     icon = Icons.Regular.Camera,
                     text = "Shot",
+                    tint = FluentTheme.colors.text.accent.primary,
+                    compact = compact
+                )
+                ToolbarButton(
+                    onClick = onScreenRecordClick,
+                    icon = if (isRecordingScreen) Icons.Regular.Stop else Icons.Regular.Record,
+                    text = if (isRecordingScreen) strings.screenRecordStop else strings.screenRecordStart,
+                    tint = if (isRecordingScreen) FluentTheme.colors.system.critical else FluentTheme.colors.text.accent.primary,
+                    compact = compact
+                )
+                ToolbarButton(
+                    onClick = onLogcatClick,
+                    icon = Icons.Regular.Code,
+                    text = "Logcat",
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
@@ -1189,16 +1412,28 @@ private fun FileListView(
                                 viewModel.dispatch(FileManagerIntent.RequestDeleteConfirmation(file.fileName))
                             },
                             onDownloadFile = {
-                                // Download to system Downloads folder
-                                val downloadsDir = java.io.File(System.getProperty("user.home"), "Downloads")
-                                if (downloadsDir.exists()) {
-                                    viewModel.dispatch(
-                                        FileManagerIntent.ExportFile(
-                                            file.fileName,
-                                            downloadsDir.absolutePath + java.io.File.separator + file.fileName
-                                        )
+                                val exportDir = AppSettings.getExportDirectory()
+                                viewModel.dispatch(
+                                    FileManagerIntent.ExportFile(
+                                        file.fileName,
+                                        File(exportDir, file.fileName).absolutePath
                                     )
-                                }
+                                )
+                            },
+                            onPreviewArchive = {
+                                viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
+                            },
+                            onOpenWithSystem = {
+                                viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName))
+                            },
+                            onInspectApk = {
+                                viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName))
+                            },
+                            onCopyWithinDevice = {
+                                viewModel.dispatch(FileManagerIntent.RequestCopy(file))
+                            },
+                            onMoveWithinDevice = {
+                                viewModel.dispatch(FileManagerIntent.RequestMove(file))
                             },
                             onChangePermissions = {
                                 viewModel.dispatch(FileManagerIntent.RequestChangePermissions(file))
@@ -1244,10 +1479,10 @@ private fun FileListView(
 
 private fun chooseExportDirectory(): String? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "选择导出目录"
+        dialogTitle = "Select Export Directory"
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
-        currentDirectory = File(System.getProperty("user.home"), "Downloads")
+        currentDirectory = AppSettings.getExportDirectory()
     }
     return if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
         chooser.selectedFile?.absolutePath

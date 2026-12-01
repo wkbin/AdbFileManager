@@ -5,6 +5,7 @@ import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.Code
 import io.github.composefluent.icons.regular.DarkTheme
 import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.Info
 import io.github.composefluent.icons.regular.Phone
 import io.github.composefluent.icons.regular.PlugConnected
 import io.github.composefluent.icons.regular.Settings
@@ -18,15 +19,20 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
+import org.jetbrains.compose.resources.painterResource
+import top.wkbin.filemanager.generated.resources.Res
+import top.wkbin.filemanager.generated.resources.app_logo
 import model.Language
 import model.StringsManager
 import data.remote.adb.AdbDevice
@@ -72,11 +78,12 @@ fun FrameWindowScope.CustomWindowFrame(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // 应用图标
-                        Icon(
-                            imageVector = Icons.Regular.Phone,
+                        Image(
+                            painter = painterResource(Res.drawable.app_logo),
                             contentDescription = null,
-                            tint = FluentTheme.colors.text.accent.primary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(FluentTheme.shapes.control)
                         )
 
                         Spacer(modifier = Modifier.width(12.dp))
@@ -105,12 +112,17 @@ fun FrameWindowScope.CustomWindowFrame(
                         Spacer(modifier = Modifier.width(4.dp))
                         IconButton(
                             onClick = onTerminalClick,
+                            enabled = currentDevice != null,
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Code,
                                 contentDescription = strings.terminalOpen,
-                                tint = FluentTheme.colors.text.accent.primary
+                                tint = if (currentDevice != null) {
+                                    FluentTheme.colors.text.accent.primary
+                                } else {
+                                    FluentTheme.colors.text.text.disabled
+                                }
                             )
                         }
 
@@ -128,13 +140,13 @@ fun FrameWindowScope.CustomWindowFrame(
                         }
 
                         Spacer(modifier = Modifier.width(4.dp))
-                        // GitHub 图标按钮
+                        // 关于按钮
                         IconButton(
                             onClick = { showAboutDialog = true },
                             modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Regular.Code,
+                                imageVector = Icons.Regular.Info,
                                 contentDescription = strings.aboutTitle,
                                 tint = FluentTheme.colors.text.accent.primary
                             )
@@ -260,7 +272,7 @@ private fun ThemeMenuView() {
             DropdownMenuItem(
                 text = { Text(strings.themeLight) },
                 onClick = {
-                    ThemeState.isDarkMode.value = false
+                    ThemeState.setDarkMode(false)
                     showThemeMenu = false
                 },
                 leadingIcon = {
@@ -284,7 +296,7 @@ private fun ThemeMenuView() {
             DropdownMenuItem(
                 text = { Text(strings.themeDark) },
                 onClick = {
-                    ThemeState.isDarkMode.value = true
+                    ThemeState.setDarkMode(true)
                     showThemeMenu = false
                 },
                 leadingIcon = {

@@ -15,6 +15,7 @@ import io.github.composefluent.component.Icon
 import view.fluent.*
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -37,6 +39,9 @@ import androidx.compose.ui.window.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import model.StringsManager
+import org.jetbrains.compose.resources.painterResource
+import top.wkbin.filemanager.generated.resources.Res
+import top.wkbin.filemanager.generated.resources.app_logo
 import java.awt.Desktop
 import java.net.URI
 import utils.UpdateInfo
@@ -341,11 +346,12 @@ fun AboutDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // 应用图标
-                Icon(
-                    imageVector = Icons.Regular.Phone,
+                Image(
+                    painter = painterResource(Res.drawable.app_logo),
                     contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = FluentTheme.colors.text.accent.primary
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(FluentTheme.shapes.overlay)
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
