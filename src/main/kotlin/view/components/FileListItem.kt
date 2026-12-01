@@ -32,6 +32,8 @@ import view.fluent.*
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,20 +50,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import model.FileItem
 import model.StringsManager
+import org.jetbrains.skia.Image as SkiaImage
+import utils.ArchiveUtils
 import utils.SqliteReader
+import java.io.File
 
 /**
  * 判断文件是否可编辑
@@ -105,6 +117,7 @@ fun FileItemContextMenu(
     onPreviewImage: () -> Unit = {},
     onPreviewArchive: (() -> Unit)? = null,
     onPreviewSqlite: (() -> Unit)? = null,
+    onPreviewHex: (() -> Unit)? = null,
     onOpenWithSystem: (() -> Unit)? = null,
     onRenameFile: () -> Unit = {},
     onCopyWithinDevice: (() -> Unit)? = null,
@@ -119,7 +132,7 @@ fun FileItemContextMenu(
 ) {
     val strings by StringsManager.strings.collectAsState()
     val isApk = !file.isDir && file.fileName.endsWith(".apk", ignoreCase = true)
-    val isArchive = !file.isDir && file.fileName.substringAfterLast('.', "").lowercase() in setOf("zip", "apk", "jar")
+    val isArchive = !file.isDir && ArchiveUtils.isPreviewableArchive(file.fileName)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
@@ -143,6 +156,10 @@ fun FileItemContextMenu(
         if (!file.isDir && SqliteReader.isSqliteFile(file.fileName) && onPreviewSqlite != null) DropdownMenuItem(
             text = { Text(strings.commonPreviewSqlite) },
             onClick = { onDismiss(); onPreviewSqlite() }
+        )
+        if (!file.isDir && onPreviewHex != null) DropdownMenuItem(
+            text = { Text(strings.commonPreviewHex) },
+            onClick = { onDismiss(); onPreviewHex() }
         )
         if (!file.isDir && onOpenWithSystem != null) DropdownMenuItem(
             text = { Text(strings.commonOpenWithSystem) },
@@ -194,6 +211,7 @@ fun FileListItem(
     onPreviewImage: () -> Unit = {},
     onPreviewArchive: (() -> Unit)? = null,
     onPreviewSqlite: (() -> Unit)? = null,
+    onPreviewHex: (() -> Unit)? = null,
     onOpenWithSystem: (() -> Unit)? = null,
     onInspectApk: (() -> Unit)? = null,
     onPrepareExternalDrag: (() -> Unit)? = null,
@@ -519,6 +537,7 @@ fun FileListItem(
                         onPreviewImage = onPreviewImage,
                         onPreviewArchive = onPreviewArchive,
                         onPreviewSqlite = onPreviewSqlite,
+                        onPreviewHex = onPreviewHex,
                         onOpenWithSystem = onOpenWithSystem,
                         onRenameFile = onRenameFile,
                         onCopyWithinDevice = onCopyWithinDevice,
@@ -569,6 +588,157 @@ fun FileListItem(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun FileGridTile(
+    file: FileItem,
+    directoryKey: String,
+    selectionMode: Boolean,
+    isSelected: Boolean,
+    fetchThumbnail: suspend () -> File?,
+    onClick: () -> Unit,
+    onInstallApk: () -> Unit = {},
+    onInspectApk: (() -> Unit)? = null,
+    onPreviewImage: () -> Unit = {},
+    onPreviewArchive: (() -> Unit)? = null,
+    onPreviewSqlite: (() -> Unit)? = null,
+    onPreviewHex: (() -> Unit)? = null,
+    onOpenWithSystem: (() -> Unit)? = null,
+    onRenameFile: () -> Unit = {},
+    onCopyWithinDevice: (() -> Unit)? = null,
+    onMoveWithinDevice: (() -> Unit)? = null,
+    onChangePermissions: () -> Unit = {},
+    onPrepareExternalDrag: (() -> Unit)? = null,
+    onDownloadFile: () -> Unit = {},
+    onDeleteFile: () -> Unit = {},
+    allowAdministrativeActions: Boolean = true,
+    allowPermissionsAndDelete: Boolean = true,
+    allowDelete: Boolean = allowPermissionsAndDelete,
+    allowDownload: Boolean = true
+) {
+    var showContextMenu by remember { mutableStateOf(false) }
+    val isImage = !file.isDir && isImageFile(file.fileName)
+    val thumbnailBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        key1 = directoryKey,
+        key2 = file.fileName,
+        key3 = file.sizeBytes
+    ) {
+        value = if (isImage) {
+            val resolved = fetchThumbnail()
+            if (resolved != null && resolved.isFile) {
+                withContext(Dispatchers.IO) {
+                    runCatching { SkiaImage.makeFromEncoded(resolved.readBytes()).toComposeImageBitmap() }.getOrNull()
+                }
+            } else null
+        } else null
+    }
+
+    Box {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(selectionMode, allowAdministrativeActions) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (!selectionMode && allowAdministrativeActions &&
+                                event.type == PointerEventType.Press && event.buttons.isSecondaryPressed
+                            ) {
+                                event.changes.forEach { it.consume() }
+                                showContextMenu = true
+                            }
+                        }
+                    }
+                }
+                .clickable(onClick = onClick),
+            border = if (isSelected) BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary) else null,
+            shape = FluentTheme.shapes.control
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(78.dp)
+                        .clip(FluentTheme.shapes.control),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = thumbnailBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = file.fileName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        val tileIcon = when {
+                            file.isDir -> Icons.Regular.Folder
+                            isImage -> Icons.Regular.ImageIcon
+                            SqliteReader.isSqliteFile(file.fileName) -> Icons.Regular.Storage
+                            else -> Icons.Regular.Document
+                        }
+                        Icon(
+                            imageVector = tileIcon,
+                            contentDescription = null,
+                            tint = if (file.isDir) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    if (selectionMode) {
+                        Box(modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                            Checkbox(checked = isSelected, onCheckedChange = { onClick() })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = file.fileName,
+                    style = FluentTheme.typography.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!file.isDir && file.size.isNotEmpty()) {
+                    Text(
+                        text = file.size,
+                        style = FluentTheme.typography.caption,
+                        color = FluentTheme.colors.text.text.secondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (allowAdministrativeActions) {
+            FileItemContextMenu(
+                file = file,
+                expanded = showContextMenu,
+                onDismiss = { showContextMenu = false },
+                onInstallApk = onInstallApk,
+                onInspectApk = onInspectApk,
+                onPreviewImage = onPreviewImage,
+                onPreviewArchive = onPreviewArchive,
+                onPreviewSqlite = onPreviewSqlite,
+                onPreviewHex = onPreviewHex,
+                onOpenWithSystem = onOpenWithSystem,
+                onRenameFile = onRenameFile,
+                onCopyWithinDevice = onCopyWithinDevice,
+                onMoveWithinDevice = onMoveWithinDevice,
+                onChangePermissions = onChangePermissions,
+                onPrepareExternalDrag = onPrepareExternalDrag,
+                onDownloadFile = onDownloadFile,
+                onDeleteFile = onDeleteFile,
+                allowPermissionsAndDelete = allowPermissionsAndDelete,
+                allowDelete = allowDelete,
+                allowDownload = allowDownload
+            )
         }
     }
 }

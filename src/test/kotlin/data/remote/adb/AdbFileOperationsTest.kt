@@ -490,6 +490,47 @@ class AdbFileOperationsTest {
         }
     }
 
+    @Test
+    fun `pushTransfer wraps staging and atomic publish under root and run-as`() = runBlocking {
+        val tempFile = createTempDirectory("afm-push-elevated").toFile().resolve("prefs.xml").apply { writeText("<map/>") }
+        try {
+            val adb = RecordingAdb().apply {
+                shellResponse = { args ->
+                    if (args.any { it.contains("echo committed") }) listOf("committed") else emptyList()
+                }
+            }
+            val operations = AdbFileOperations(
+                adb = adb,
+                currentDeviceProvider = { device },
+                windowsPushWorkaroundEnabled = false
+            )
+
+            operations.pushTransfer(
+                source = tempFile,
+                destination = "/data/data/com.demo/shared_prefs/prefs.xml",
+                onConflict = { model.TransferConflictAction.REPLACE },
+                onProgress = AdbTransferProgress { },
+                accessMode = model.RemoteAccessMode.ROOT_SU
+            )
+            assertTrue(adb.shellCalls.any { it.args[0] == "su" && it.args[2].contains("mkdir -p --") })
+            assertTrue(adb.shellCalls.any { it.args[0] == "su" && it.args[2].contains("echo committed") })
+
+            adb.shellCalls.clear()
+            operations.pushTransfer(
+                source = tempFile,
+                destination = "/data/data/com.demo/shared_prefs/prefs.xml",
+                onConflict = { model.TransferConflictAction.REPLACE },
+                onProgress = AdbTransferProgress { },
+                accessMode = model.RemoteAccessMode.RUN_AS,
+                runAsPackage = "com.demo"
+            )
+            assertTrue(adb.shellCalls.any { it.args[0] == "run-as" && it.args[1] == "'com.demo'" && it.args[4].contains("mkdir -p --") })
+            assertTrue(adb.shellCalls.any { it.args[0] == "run-as" && it.args[1] == "'com.demo'" && it.args[4].contains("echo committed") })
+        } finally {
+            tempFile.parentFile.deleteRecursively()
+        }
+    }
+
     private data class PushCall(val localPath: String, val remotePath: String, val content: String)
     private data class ShellCall(val args: List<String>, val throwOnError: Boolean)
 

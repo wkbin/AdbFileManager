@@ -134,7 +134,8 @@ import view.components.ImagePreviewDialog
 import view.components.AppManagerDialog
 import view.components.DeviceInfoDialog
 import view.components.ClipboardDialog
-import view.components.FileItemContextMenu
+import view.components.FileGridTile
+import view.components.HexPreviewDialog
 import view.components.ScrcpyDialog
 import view.components.CodeEditorDialog
 import view.components.LocalFilePane
@@ -944,11 +945,20 @@ private fun FileManagerPane(
         onDismiss = { viewModel.dispatch(FileManagerIntent.DismissSqlitePreview) }
     )
 
+    HexPreviewDialog(
+        visible = state.showHexPreviewDialog,
+        fileName = state.hexPreviewName,
+        payload = state.hexPreviewPayload,
+        isLoading = state.isHexPreviewLoading,
+        error = state.hexPreviewError,
+        onDismiss = { viewModel.dispatch(FileManagerIntent.DismissHexPreview) }
+    )
+
     FolderSyncDialog(
         visible = state.showFolderSyncDialog,
         localDir = localDirectory,
         remoteDir = viewModel.currentDirectoryPath,
-        scanRemoteEntries = { viewModel.scanRemoteSyncEntries() },
+        scanRemoteEntries = { maxDepth -> viewModel.scanRemoteSyncEntries(maxDepth) },
         onExecuteSync = { items -> viewModel.executeFolderSync(localDirectory, items) },
         onDismiss = { viewModel.dispatch(FileManagerIntent.DismissFolderSync) }
     )
@@ -1447,9 +1457,9 @@ private fun FileListView(
                         contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp, start = 4.dp, end = 4.dp)
                     ) {
                         gridItems(items = data, key = { it.fileName }) { file ->
-                            RemoteFileGridTile(
+                            FileGridTile(
                                 file = file,
-                                currentDirectoryPath = viewModel.currentDirectoryPath,
+                                directoryKey = viewModel.currentDirectoryPath,
                                 selectionMode = state.selectionMode,
                                 isSelected = file.fileName in state.selectedFiles,
                                 fetchThumbnail = { viewModel.fetchThumbnailFile(file) },
@@ -1476,6 +1486,7 @@ private fun FileListView(
                                 onPreviewImage = { viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName)) },
                                 onPreviewArchive = { viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName)) },
                                 onPreviewSqlite = { viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName)) },
+                                onPreviewHex = { viewModel.dispatch(FileManagerIntent.PreviewHex(file.fileName)) },
                                 onOpenWithSystem = { viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName)) },
                                 onRenameFile = { viewModel.dispatch(FileManagerIntent.RequestRename(file)) },
                                 onCopyWithinDevice = { viewModel.dispatch(FileManagerIntent.RequestCopy(file)) },
@@ -1569,6 +1580,9 @@ private fun FileListView(
                                 onPreviewSqlite = {
                                     viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
                                 },
+                                onPreviewHex = {
+                                    viewModel.dispatch(FileManagerIntent.PreviewHex(file.fileName))
+                                },
                                 onOpenWithSystem = {
                                     viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName))
                                 },
@@ -1635,143 +1649,5 @@ private fun chooseExportDirectory(): String? {
         chooser.selectedFile?.absolutePath
     } else {
         null
-    }
-}
-
-@Composable
-private fun RemoteFileGridTile(
-    file: FileItem,
-    currentDirectoryPath: String,
-    selectionMode: Boolean,
-    isSelected: Boolean,
-    fetchThumbnail: suspend () -> File?,
-    onClick: () -> Unit,
-    onInstallApk: () -> Unit,
-    onInspectApk: () -> Unit,
-    onPreviewImage: () -> Unit,
-    onPreviewArchive: () -> Unit,
-    onPreviewSqlite: () -> Unit,
-    onOpenWithSystem: () -> Unit,
-    onRenameFile: () -> Unit,
-    onCopyWithinDevice: () -> Unit,
-    onMoveWithinDevice: () -> Unit,
-    onChangePermissions: () -> Unit,
-    onPrepareExternalDrag: () -> Unit,
-    onDownloadFile: () -> Unit,
-    onDeleteFile: () -> Unit
-) {
-    var showContextMenu by remember { mutableStateOf(false) }
-    val isImage = !file.isDir && isImageFile(file.fileName)
-    val thumbnailBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = currentDirectoryPath,
-        key2 = file.fileName,
-        key3 = file.sizeBytes
-    ) {
-        value = if (isImage) {
-            val pulled = fetchThumbnail()
-            if (pulled != null && pulled.isFile) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { SkiaImage.makeFromEncoded(pulled.readBytes()).toComposeImageBitmap() }.getOrNull()
-                }
-            } else null
-        } else null
-    }
-
-    Box {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(selectionMode) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (!selectionMode && event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                event.changes.forEach { it.consume() }
-                                showContextMenu = true
-                            }
-                        }
-                    }
-                }
-                .clickable(onClick = onClick),
-            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary) else null,
-            shape = FluentTheme.shapes.control
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(78.dp)
-                        .clip(FluentTheme.shapes.control),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = thumbnailBitmap
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = file.fileName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        val tileIcon = when {
-                            file.isDir -> Icons.Regular.Folder
-                            isImage -> Icons.Regular.ImageIcon
-                            SqliteReader.isSqliteFile(file.fileName) -> Icons.Regular.Storage
-                            else -> Icons.Regular.Document
-                        }
-                        Icon(
-                            imageVector = tileIcon,
-                            contentDescription = null,
-                            tint = if (file.isDir) FluentTheme.colors.text.accent.primary else FluentTheme.colors.text.text.secondary,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    if (selectionMode) {
-                        Box(modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
-                            Checkbox(checked = isSelected, onCheckedChange = { onClick() })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = file.fileName,
-                    style = FluentTheme.typography.caption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (!file.isDir && file.size.isNotEmpty()) {
-                    Text(
-                        text = file.size,
-                        style = FluentTheme.typography.caption,
-                        color = FluentTheme.colors.text.text.secondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        FileItemContextMenu(
-            file = file,
-            expanded = showContextMenu,
-            onDismiss = { showContextMenu = false },
-            onInstallApk = onInstallApk,
-            onInspectApk = onInspectApk,
-            onPreviewImage = onPreviewImage,
-            onPreviewArchive = onPreviewArchive,
-            onPreviewSqlite = onPreviewSqlite,
-            onOpenWithSystem = onOpenWithSystem,
-            onRenameFile = onRenameFile,
-            onCopyWithinDevice = onCopyWithinDevice,
-            onMoveWithinDevice = onMoveWithinDevice,
-            onChangePermissions = onChangePermissions,
-            onPrepareExternalDrag = onPrepareExternalDrag,
-            onDownloadFile = onDownloadFile,
-            onDeleteFile = onDeleteFile
-        )
     }
 }

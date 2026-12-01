@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +43,7 @@ import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.Text
 import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.Apps
 import io.github.composefluent.icons.regular.ArrowClockwise
 import io.github.composefluent.icons.regular.ArrowLeft
 import io.github.composefluent.icons.regular.ArrowRight
@@ -52,6 +56,7 @@ import io.github.composefluent.icons.regular.ChevronRight
 import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Desktop
 import io.github.composefluent.icons.regular.Dismiss
+import io.github.composefluent.icons.regular.DocumentAdd
 import io.github.composefluent.icons.regular.FolderAdd
 import io.github.composefluent.icons.regular.FolderOpen
 import io.github.composefluent.icons.regular.LockClosed
@@ -69,6 +74,8 @@ import model.StringsManager
 import model.isLikelyWritableLocalDirectory
 import model.listLocalDirectoryItems
 import utils.ApkInspector
+import utils.ArchiveEntryInfo
+import utils.ArchiveUtils
 import utils.LocalTrashUtils
 import utils.SqliteReader
 import view.components.dnd.adbDndTarget
@@ -115,9 +122,17 @@ fun LocalFilePane(
     var selectionMode by remember { mutableStateOf(false) }
     var selected by remember(directory) { mutableStateOf(emptySet<String>()) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showCreateFileDialog by remember { mutableStateOf(false) }
+    var localGridMode by remember { mutableStateOf(AppSettings.localGridViewMode) }
     var pendingRenameFile by remember { mutableStateOf<File?>(null) }
     var pendingDeleteFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var previewImageFile by remember { mutableStateOf<File?>(null) }
+    var previewArchiveFile by remember { mutableStateOf<File?>(null) }
+    var previewArchiveEntries by remember { mutableStateOf<List<ArchiveEntryInfo>>(emptyList()) }
     var previewSqliteFile by remember { mutableStateOf<File?>(null) }
+    var previewHexFile by remember { mutableStateOf<File?>(null) }
+    var previewHexPayload by remember { mutableStateOf<HexPreviewPayload?>(null) }
+    var previewHexError by remember { mutableStateOf<String?>(null) }
     var localFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     val paneFocusRequester = remember { FocusRequester() }
@@ -390,6 +405,23 @@ fun LocalFilePane(
                         enabled = directoryWritable,
                         onClick = { showCreateFolderDialog = true }
                     )
+                    ToolbarButton(
+                        icon = Icons.Regular.DocumentAdd,
+                        text = strings.localNewFile,
+                        compact = true,
+                        enabled = directoryWritable,
+                        onClick = { showCreateFileDialog = true }
+                    )
+                    ToolbarButton(
+                        icon = Icons.Regular.Apps,
+                        text = if (localGridMode) strings.viewModeList else strings.viewModeGrid,
+                        compact = true,
+                        onClick = {
+                            val next = !localGridMode
+                            localGridMode = next
+                            AppSettings.localGridViewMode = next
+                        }
+                    )
                     Box {
                         ToolbarButton(
                             icon = Icons.Regular.ArrowSort,
@@ -467,57 +499,151 @@ fun LocalFilePane(
                     }
                 }
                 else -> {
-                    ScrollableList(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(bottom = 64.dp)
-                    ) {
-                        items(localFiles, key = { it.absolutePath }) { file ->
-                            val item: FileItem = FileUtils.fromLocalFile(file)
-                            val isLocalApk = ApkInspector.isApkPackageFile(file)
-                            FileListItem(
-                                file = item,
-                                compact = true,
-                                allowEdit = false,
-                                allowAdministrativeActions = true,
-                                allowPermissionsAndDelete = false,
-                                allowDelete = directoryWritable,
-                                allowDownload = false,
-                                allowMove = false,
-                                showDragHandle = true,
-                                dragHandleModifier = Modifier.localFileDndSource(file),
-                                copyIcon = Icons.Regular.ArrowRight,
-                                selectionMode = selectionMode,
-                                isSelected = file.absolutePath in selected,
-                                onSelectionChange = {
-                                    selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
-                                },
-                                onFileClick = {
-                                    onActivate()
-                                    if (file.isDirectory) {
-                                        navigate(file)
-                                    } else if (isLocalApk) {
-                                        onInstallLocalApk(file)
-                                    } else if (SqliteReader.isSqliteFile(file.name)) {
-                                        previewSqliteFile = file
+                    fun openArchive(file: File) {
+                        coroutineScope.launch {
+                            val entries = withContext(Dispatchers.IO) {
+                                runCatching { ArchiveUtils.listZipEntries(file) }.getOrNull()
+                            }
+                            if (entries != null) {
+                                previewArchiveFile = file
+                                previewArchiveEntries = entries
+                            }
+                        }
+                    }
+
+                    fun openHex(file: File) {
+                        previewHexFile = file
+                        previewHexPayload = null
+                        previewHexError = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val maxBytes = 64 * 1024
+                                val buf = ByteArray(maxBytes + 1)
+                                var total = 0
+                                file.inputStream().use { input ->
+                                    while (total < buf.size) {
+                                        val read = input.read(buf, total, buf.size - total)
+                                        if (read <= 0) break
+                                        total += read
                                     }
-                                },
-                                onEditFile = {},
-                                onDeleteFile = { pendingDeleteFiles = listOf(file) },
-                                onDownloadFile = {},
-                                onChangePermissions = {},
-                                onPreviewSqlite = if (!file.isDirectory && SqliteReader.isSqliteFile(file.name)) {
-                                    { previewSqliteFile = file }
-                                } else null,
-                                onOpenWithSystem = if (!file.isDirectory && Desktop.isDesktopSupported()) {
-                                    { runCatching { Desktop.getDesktop().open(file) } }
-                                } else null,
-                                onRenameFile = { pendingRenameFile = file },
-                                onInstallApk = { onInstallLocalApk(file) },
-                                onCopyFile = { onCopyToRemote(listOf(file)) },
-                                onMoveFile = {},
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                                }
+                                val truncated = total > maxBytes
+                                HexPreviewPayload(buf.copyOf(minOf(total, maxBytes)), truncated)
+                            }.onSuccess { payload ->
+                                withContext(Dispatchers.Main) { previewHexPayload = payload }
+                            }.onFailure { err ->
+                                withContext(Dispatchers.Main) { previewHexError = err.message ?: strings.actionFailed }
+                            }
+                        }
+                    }
+
+                    fun openLocalFile(file: File) {
+                        onActivate()
+                        when {
+                            file.isDirectory -> navigate(file)
+                            ApkInspector.isApkPackageFile(file) -> onInstallLocalApk(file)
+                            isImageFile(file.name) -> previewImageFile = file
+                            ArchiveUtils.isPreviewableArchive(file.name) -> openArchive(file)
+                            SqliteReader.isSqliteFile(file.name) -> previewSqliteFile = file
+                        }
+                    }
+
+                    if (localGridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 116.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 64.dp)
+                        ) {
+                            gridItems(localFiles, key = { it.absolutePath }) { file ->
+                                val item: FileItem = FileUtils.fromLocalFile(file)
+                                FileGridTile(
+                                    file = item,
+                                    directoryKey = directory.absolutePath,
+                                    selectionMode = selectionMode,
+                                    isSelected = file.absolutePath in selected,
+                                    fetchThumbnail = { file.takeIf { it.isFile && isImageFile(it.name) && it.length() <= 16L * 1024L * 1024L } },
+                                    allowAdministrativeActions = true,
+                                    allowPermissionsAndDelete = false,
+                                    allowDelete = directoryWritable,
+                                    allowDownload = false,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
+                                        } else {
+                                            openLocalFile(file)
+                                        }
+                                    },
+                                    onInstallApk = { onInstallLocalApk(file) },
+                                    onPreviewImage = { previewImageFile = file },
+                                    onPreviewArchive = if (!file.isDirectory && ArchiveUtils.isPreviewableArchive(file.name)) {
+                                        { openArchive(file) }
+                                    } else null,
+                                    onPreviewSqlite = if (!file.isDirectory && SqliteReader.isSqliteFile(file.name)) {
+                                        { previewSqliteFile = file }
+                                    } else null,
+                                    onPreviewHex = if (!file.isDirectory) {
+                                        { openHex(file) }
+                                    } else null,
+                                    onOpenWithSystem = if (!file.isDirectory && Desktop.isDesktopSupported()) {
+                                        { runCatching { Desktop.getDesktop().open(file) } }
+                                    } else null,
+                                    onRenameFile = { pendingRenameFile = file },
+                                    onDeleteFile = { pendingDeleteFiles = listOf(file) }
+                                )
+                            }
+                        }
+                    } else {
+                        ScrollableList(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(bottom = 64.dp)
+                        ) {
+                            items(localFiles, key = { it.absolutePath }) { file ->
+                                val item: FileItem = FileUtils.fromLocalFile(file)
+                                FileListItem(
+                                    file = item,
+                                    compact = true,
+                                    allowEdit = false,
+                                    allowAdministrativeActions = true,
+                                    allowPermissionsAndDelete = false,
+                                    allowDelete = directoryWritable,
+                                    allowDownload = false,
+                                    allowMove = false,
+                                    showDragHandle = true,
+                                    dragHandleModifier = Modifier.localFileDndSource(file),
+                                    copyIcon = Icons.Regular.ArrowRight,
+                                    selectionMode = selectionMode,
+                                    isSelected = file.absolutePath in selected,
+                                    onSelectionChange = {
+                                        selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
+                                    },
+                                    onFileClick = { openLocalFile(file) },
+                                    onEditFile = {},
+                                    onDeleteFile = { pendingDeleteFiles = listOf(file) },
+                                    onDownloadFile = {},
+                                    onChangePermissions = {},
+                                    onPreviewImage = { previewImageFile = file },
+                                    onPreviewArchive = if (!file.isDirectory && ArchiveUtils.isPreviewableArchive(file.name)) {
+                                        { openArchive(file) }
+                                    } else null,
+                                    onPreviewSqlite = if (!file.isDirectory && SqliteReader.isSqliteFile(file.name)) {
+                                        { previewSqliteFile = file }
+                                    } else null,
+                                    onPreviewHex = if (!file.isDirectory) {
+                                        { openHex(file) }
+                                    } else null,
+                                    onOpenWithSystem = if (!file.isDirectory && Desktop.isDesktopSupported()) {
+                                        { runCatching { Desktop.getDesktop().open(file) } }
+                                    } else null,
+                                    onRenameFile = { pendingRenameFile = file },
+                                    onInstallApk = { onInstallLocalApk(file) },
+                                    onCopyFile = { onCopyToRemote(listOf(file)) },
+                                    onMoveFile = {},
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -600,6 +726,74 @@ fun LocalFilePane(
             isLoading = false,
             error = null,
             onDismiss = { previewSqliteFile = null }
+        )
+    }
+
+    CreateFileDialog(
+        visible = showCreateFileDialog,
+        onDismiss = { showCreateFileDialog = false },
+        onConfirm = { name, content ->
+            showCreateFileDialog = false
+            coroutineScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val target = File(directory, name)
+                    if (!target.exists()) {
+                        target.writeText(content)
+                    }
+                }
+                withContext(Dispatchers.Main) { refreshToken++ }
+            }
+        }
+    )
+
+    previewImageFile?.let { img ->
+        ImagePreviewDialog(
+            visible = true,
+            imageFile = img,
+            fileName = img.name,
+            fileSize = model.formatBytes(img.length()),
+            isLoading = false,
+            onDismiss = { previewImageFile = null },
+            onExport = { destPath ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    runCatching { img.copyTo(File(destPath), overwrite = true) }
+                    withContext(Dispatchers.Main) { refreshToken++ }
+                }
+            }
+        )
+    }
+
+    previewArchiveFile?.let { archive ->
+        ArchivePreviewDialog(
+            visible = true,
+            archiveName = archive.name,
+            entries = previewArchiveEntries,
+            isLoading = false,
+            onDismiss = {
+                previewArchiveFile = null
+                previewArchiveEntries = emptyList()
+            },
+            onExtractEntry = { entryName ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    runCatching { ArchiveUtils.extractEntry(archive, entryName, AppSettings.getExportDirectory()) }
+                    withContext(Dispatchers.Main) { refreshToken++ }
+                }
+            }
+        )
+    }
+
+    previewHexFile?.let { hexFile ->
+        HexPreviewDialog(
+            visible = true,
+            fileName = hexFile.name,
+            payload = previewHexPayload,
+            isLoading = previewHexPayload == null && previewHexError == null,
+            error = previewHexError,
+            onDismiss = {
+                previewHexFile = null
+                previewHexPayload = null
+                previewHexError = null
+            }
         )
     }
 }

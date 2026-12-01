@@ -558,6 +558,23 @@ class ZhStrings : Strings {
     override val multiDeviceChooseFolderAndPush = "选择本地文件夹并推送"
     override fun logcatExportedInline(path: String) = "日志已导出到：$path"
 
+    override val commonPreviewHex = "十六进制查看"
+    override fun hexPreviewTitle(name: String) = "十六进制预览 - $name"
+    override fun hexPreviewSummary(bytes: Int, truncated: Boolean) =
+        if (truncated) "已加载前 $bytes 字节（截断预览）" else "共 $bytes 字节"
+    override val hexPreviewEmpty = "文件为空"
+    override val hexPreviewCopyHex = "复制十六进制文本"
+    override val localNewFile = "新建文件"
+    override val folderSyncRescan = "重新扫描"
+    override val folderSyncModeMirrorUpload = "单向镜像 → 设备（删除设备多余）"
+    override val folderSyncModeMirrorDownload = "单向镜像 → 本地（删除本地多余）"
+    override val folderSyncDeleteRemote = "删设备"
+    override val folderSyncDeleteLocal = "删本地"
+    override val folderSyncDepthLabel = "深度"
+    override fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int) =
+        "待上传 $uploads 项，待下载 $downloads 项，待清理 $deletes 项"
+    override val multiDeviceSnippets = "常用命令"
+
     private fun formatFileSize(bytes: Long): String {
         return when {
             bytes < 1024 -> "$bytes B"

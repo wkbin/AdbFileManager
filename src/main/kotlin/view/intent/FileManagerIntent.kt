@@ -145,6 +145,8 @@ sealed class FileManagerIntent {
     // SQLite preview, Thumbnail Grid & Folder Sync
     data class PreviewSqlite(val fileName: String) : FileManagerIntent()
     object DismissSqlitePreview : FileManagerIntent()
+    data class PreviewHex(val fileName: String) : FileManagerIntent()
+    object DismissHexPreview : FileManagerIntent()
     object ToggleGridViewMode : FileManagerIntent()
     object ShowFolderSync : FileManagerIntent()
     object DismissFolderSync : FileManagerIntent()

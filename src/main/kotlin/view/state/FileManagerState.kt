@@ -85,6 +85,13 @@ data class FileManagerState(
     val showFolderSyncDialog: Boolean = false,
     val gridViewMode: Boolean = AppSettings.gridViewMode,
 
+    // Hex binary viewer
+    val showHexPreviewDialog: Boolean = false,
+    val hexPreviewName: String = "",
+    val hexPreviewPayload: view.components.HexPreviewPayload? = null,
+    val isHexPreviewLoading: Boolean = false,
+    val hexPreviewError: String? = null,
+
     // Search dialog & recursive search
     val showSearchDialog: Boolean = false,
     val recursiveSearchResults: List<FileItem> = emptyList(),

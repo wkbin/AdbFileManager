@@ -232,7 +232,7 @@ fun FrameWindowScope.MainScreen(
             visible = showMultiDeviceDialog,
             devices = devices,
             onRunShell = viewModel::runShellOnDevice,
-            onInstallApk = { device, apk -> viewModel.installApkOnDevice(device, apk) },
+            onInstallApk = { device, apk, onProgress -> viewModel.installApkOnDevice(device, apk, onProgress) },
             onPushPath = { device, file, remoteDir -> viewModel.pushLocalPathToDevice(device, file, remoteDir) },
             onDismiss = { showMultiDeviceDialog = false }
         )

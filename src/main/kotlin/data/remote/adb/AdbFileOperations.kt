@@ -318,6 +318,8 @@ class AdbFileOperations(
         source: File,
         destination: String,
         onConflict: suspend (String) -> TransferConflictAction,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = "",
         onProgress: AdbTransferProgress
     ): String? {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
@@ -329,7 +331,12 @@ class AdbFileOperations(
             target, target.substringAfterLast('/'), isDirectory,
             sibling = { appendRemotePath(parent, it) },
             exists = { path ->
-                transferShell(device, "if ${remotePathExists(path)}; then echo exists; fi").any { it.trim() == "exists" }
+                transferShell(
+                    device,
+                    "if ${remotePathExists(path)}; then echo exists; fi",
+                    accessMode,
+                    runAsPackage
+                ).any { it.trim() == "exists" }
             },
             onConflict = onConflict
         )
@@ -339,8 +346,12 @@ class AdbFileOperations(
         val staged = appendRemotePath(temporary, "incoming")
         val backup = appendRemotePath(temporary, "original")
         try {
-            transferShell(device, "mkdir -p -- ${shellQuote(temporary)}")
-            if (isDirectory) {
+            transferShell(device, "mkdir -p -- ${shellQuote(temporary)}", accessMode, runAsPackage)
+            if (accessMode != RemoteAccessMode.STANDARD) {
+                onProgress.onProgress(0)
+                pushPathElevated(device, source, staged, accessMode, runAsPackage)
+                onProgress.onProgress(100)
+            } else if (isDirectory) {
                 pushDirectoryWithProgress(source, staged) { _, completedBytes, totalBytes, _, _ ->
                     onProgress.onProgress((completedBytes * 100 / totalBytes).toInt())
                 }
@@ -366,9 +377,9 @@ class AdbFileOperations(
                         "elif ${remotePathExists(selected.path)}; then echo conflict; else exit 1; fi"
                 }
                 val committed = withContext(NonCancellable) {
-                    val result = transferShell(device, script)
+                    val result = transferShell(device, script, accessMode, runAsPackage)
                     if (result.any { it.trim() == "committed" }) {
-                        runCatching { transferShell(device, "rm -rf -- $saved") }
+                        runCatching { transferShell(device, "rm -rf -- $saved", accessMode, runAsPackage) }
                         true
                     } else {
                         check(result.any { it.trim() == "conflict" }) { "Could not publish ${selected.path}" }
@@ -381,7 +392,12 @@ class AdbFileOperations(
         } finally {
             withContext(NonCancellable) {
                 runCatching {
-                    transferShell(device, "if ! ${remotePathExists(backup)}; then rm -rf -- ${shellQuote(temporary)}; fi")
+                    transferShell(
+                        device,
+                        "if ! ${remotePathExists(backup)}; then rm -rf -- ${shellQuote(temporary)}; fi",
+                        accessMode,
+                        runAsPackage
+                    )
                 }
             }
         }
@@ -392,8 +408,17 @@ class AdbFileOperations(
         return "{ [ -e $quoted ] || [ -L $quoted ]; }"
     }
 
-    private suspend fun transferShell(device: AdbDevice, script: String): List<String> =
-        adb.shell(device, "sh", "-c", shellQuote(script), throwOnError = true)
+    private suspend fun transferShell(
+        device: AdbDevice,
+        script: String,
+        accessMode: RemoteAccessMode = RemoteAccessMode.STANDARD,
+        runAsPackage: String = ""
+    ): List<String> =
+        if (accessMode == RemoteAccessMode.STANDARD) {
+            adb.shell(device, "sh", "-c", shellQuote(script), throwOnError = true)
+        } else {
+            runElevated(device, script, accessMode, runAsPackage, throwOnError = true)
+        }
 
     suspend fun pushDirectoryWithProgress(
         originDir: File,

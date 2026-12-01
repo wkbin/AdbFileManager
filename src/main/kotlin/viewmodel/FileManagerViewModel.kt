@@ -437,6 +437,16 @@ class FileManagerViewModel(
             FileManagerIntent.RetryScrcpy -> startScreenMirror()
             is FileManagerIntent.PreviewSqlite -> previewSqlite(intent.fileName)
             FileManagerIntent.DismissSqlitePreview -> dismissSqlitePreview()
+            is FileManagerIntent.PreviewHex -> previewHex(intent.fileName)
+            FileManagerIntent.DismissHexPreview -> _state.update {
+                it.copy(
+                    showHexPreviewDialog = false,
+                    hexPreviewName = "",
+                    hexPreviewPayload = null,
+                    hexPreviewError = null,
+                    isHexPreviewLoading = false
+                )
+            }
             FileManagerIntent.ToggleGridViewMode -> _state.update {
                 val next = !it.gridViewMode
                 AppSettings.gridViewMode = next
@@ -779,6 +789,7 @@ class FileManagerViewModel(
         val device = transferDevice() ?: return
         val directory = currentDirectoryPath
         val operations = adbDevicePoller.filesFor(device)
+        val stateSnap = _state.value
         val items = files.map { input ->
             val source = input.absoluteFile
             val target = "${directory.trimEnd('/')}/${source.name}"
@@ -786,7 +797,14 @@ class FileManagerViewModel(
                 TransferRoute(source.absolutePath, target), source.name, source.takeIf { it.isFile }?.length() ?: 0,
                 measureBytes = { source.walkTopDown().onFail { _, error -> throw error }.filter { it.isFile }.sumOf { it.length() } }
             ) { onConflict, progress ->
-                operations.pushTransfer(source, target, onConflict, AdbTransferProgress(progress)) != null
+                operations.pushTransfer(
+                    source,
+                    target,
+                    onConflict,
+                    stateSnap.accessMode,
+                    stateSnap.runAsPackage,
+                    AdbTransferProgress(progress)
+                ) != null
             }
         }
         enqueueFileBatch(device, TransferDirection.UPLOAD, FileTransferBatch(items)) {
@@ -1972,6 +1990,48 @@ class FileManagerViewModel(
         }
     }
 
+    private fun previewHex(fileName: String) {
+        val device = transferDevice() ?: return
+        val stateSnap = _state.value
+        _state.update {
+            it.copy(
+                showHexPreviewDialog = true,
+                hexPreviewName = fileName,
+                hexPreviewPayload = null,
+                hexPreviewError = null,
+                isHexPreviewLoading = true
+            )
+        }
+        deviceScope.launch(Dispatchers.IO) {
+            try {
+                val fullPath = if (directoryPath.isEmpty()) fileName else "$directoryPath/$fileName"
+                val raw = adbDevicePoller.filesFor(device).readFilePrefix(
+                    path = fullPath,
+                    maxBytes = HEX_PREVIEW_MAX_BYTES + 1,
+                    accessMode = stateSnap.accessMode,
+                    runAsPackage = stateSnap.runAsPackage
+                )
+                val truncated = raw.size > HEX_PREVIEW_MAX_BYTES
+                val slice = if (truncated) raw.copyOf(HEX_PREVIEW_MAX_BYTES) else raw
+                _state.update {
+                    it.copy(
+                        hexPreviewPayload = view.components.HexPreviewPayload(slice, truncated),
+                        isHexPreviewLoading = false
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        isHexPreviewLoading = false,
+                        hexPreviewError = e.message ?: strings.actionFailed
+                    )
+                }
+            }
+        }
+    }
+
     suspend fun fetchThumbnailFile(file: FileItem): File? {
         val device = transferDevice() ?: return null
         if (file.isDir || file.sizeBytes > THUMBNAIL_MAX_BYTES) return null
@@ -2008,10 +2068,11 @@ class FileManagerViewModel(
         }
     }
 
-    suspend fun scanRemoteSyncEntries(): List<model.SyncFileEntry> {
+    suspend fun scanRemoteSyncEntries(maxDepth: Int = 5): List<model.SyncFileEntry> {
         val stateSnap = _state.value
         return adbDevicePoller.listFilesForSync(
             directoryPath = directoryPath,
+            maxDepth = maxDepth,
             accessMode = stateSnap.accessMode,
             runAsPackage = stateSnap.runAsPackage
         )
@@ -2035,7 +2096,14 @@ class FileManagerViewModel(
                     entry.relativePath,
                     source.length()
                 ) { onConflict, progress ->
-                    operations.pushTransfer(source, target, onConflict, AdbTransferProgress(progress)) != null
+                    operations.pushTransfer(
+                        source,
+                        target,
+                        onConflict,
+                        stateSnap.accessMode,
+                        stateSnap.runAsPackage,
+                        AdbTransferProgress(progress)
+                    ) != null
                 }
             }
             if (uploadItems.isNotEmpty()) {
@@ -2067,6 +2135,23 @@ class FileManagerViewModel(
                 transfer to localTarget
             }
             enqueueRemoteExports(downloadPairs, defaultConflictAction = TransferConflictAction.REPLACE)
+        }
+
+        val remoteDeletes = diffItems.filter { it.action == model.FolderSyncAction.DELETE_REMOTE }
+        val localDeletes = diffItems.filter { it.action == model.FolderSyncAction.DELETE_LOCAL }
+        if (remoteDeletes.isNotEmpty() || localDeletes.isNotEmpty()) {
+            deviceScope.launch(Dispatchers.IO) {
+                remoteDeletes.forEach { entry ->
+                    val target = "${directory.trimEnd('/')}/${entry.relativePath}"
+                    runCatching { operations.delete(target, stateSnap.accessMode, stateSnap.runAsPackage) }
+                }
+                localDeletes.forEach { entry ->
+                    val localTarget = File(localDir, entry.relativePath)
+                    if (localTarget.exists()) runCatching { utils.LocalTrashUtils.deleteSafely(localTarget) }
+                }
+                if (remoteDeletes.isNotEmpty()) refreshTransferredDirectory(device, directory)
+                if (localDeletes.isNotEmpty()) _effect.emit(FileManagerEffect.LocalFilesChanged)
+            }
         }
 
         deviceScope.launch {
@@ -2264,5 +2349,6 @@ class FileManagerViewModel(
         private const val LARGE_EDITOR_THRESHOLD_BYTES = 2L * 1024L * 1024L
         private const val TRUNCATED_PREVIEW_BYTES = 512 * 1024
         private const val THUMBNAIL_MAX_BYTES = 8L * 1024L * 1024L
+        private const val HEX_PREVIEW_MAX_BYTES = 64 * 1024
     }
 }

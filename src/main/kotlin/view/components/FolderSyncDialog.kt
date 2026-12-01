@@ -35,9 +35,11 @@ import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.Text
 import io.github.composefluent.icons.Icons
+import io.github.composefluent.icons.regular.ArrowClockwise
 import io.github.composefluent.icons.regular.ArrowLeft
 import io.github.composefluent.icons.regular.ArrowRight
 import io.github.composefluent.icons.regular.Checkmark
+import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Dismiss
 import io.github.composefluent.icons.regular.Folder
 import kotlinx.coroutines.CancellationException
@@ -57,6 +59,7 @@ import view.fluent.DialogSurface
 import view.fluent.FilterChip
 import view.fluent.HorizontalDivider
 import view.fluent.IconButton
+import view.fluent.OutlinedButton
 import view.fluent.ScrollableList
 import java.io.File
 
@@ -65,7 +68,7 @@ fun FolderSyncDialog(
     visible: Boolean,
     localDir: File,
     remoteDir: String,
-    scanRemoteEntries: suspend () -> List<SyncFileEntry>,
+    scanRemoteEntries: suspend (maxDepth: Int) -> List<SyncFileEntry>,
     onExecuteSync: (List<FolderSyncDiffItem>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -73,17 +76,19 @@ fun FolderSyncDialog(
 
     val strings by StringsManager.strings.collectAsState()
     var mode by remember { mutableStateOf(FolderSyncMode.TWO_WAY) }
+    var maxDepth by remember { mutableStateOf(5) }
+    var rescanVersion by remember { mutableStateOf(0) }
     var isScanning by remember { mutableStateOf(true) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var localEntries by remember(localDir) { mutableStateOf<List<SyncFileEntry>>(emptyList()) }
     var remoteEntries by remember(remoteDir) { mutableStateOf<List<SyncFileEntry>>(emptyList()) }
 
-    LaunchedEffect(visible, localDir, remoteDir) {
+    LaunchedEffect(visible, localDir, remoteDir, maxDepth, rescanVersion) {
         isScanning = true
         scanError = null
         try {
-            localEntries = withContext(Dispatchers.IO) { FolderSyncPlanner.scanLocalFiles(localDir) }
-            remoteEntries = withContext(Dispatchers.IO) { scanRemoteEntries() }
+            localEntries = withContext(Dispatchers.IO) { FolderSyncPlanner.scanLocalFiles(localDir, maxDepth = maxDepth) }
+            remoteEntries = withContext(Dispatchers.IO) { scanRemoteEntries(maxDepth) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -107,6 +112,10 @@ fun FolderSyncDialog(
 
     val uploadsSelected = actionableItems.count { it.action == FolderSyncAction.UPLOAD && checkedPaths[it.relativePath] == true }
     val downloadsSelected = actionableItems.count { it.action == FolderSyncAction.DOWNLOAD && checkedPaths[it.relativePath] == true }
+    val deletesSelected = actionableItems.count {
+        (it.action == FolderSyncAction.DELETE_REMOTE || it.action == FolderSyncAction.DELETE_LOCAL) &&
+            checkedPaths[it.relativePath] == true
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -139,6 +148,14 @@ fun FolderSyncDialog(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
+                    OutlinedButton(
+                        enabled = !isScanning,
+                        onClick = { rescanVersion++ }
+                    ) {
+                        Icon(Icons.Regular.ArrowClockwise, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.folderSyncRescan)
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
                     }
@@ -154,26 +171,53 @@ fun FolderSyncDialog(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = mode == FolderSyncMode.TWO_WAY,
-                        onClick = { mode = FolderSyncMode.TWO_WAY },
-                        label = { Text(strings.folderSyncModeTwoWay) }
-                    )
-                    FilterChip(
-                        selected = mode == FolderSyncMode.UPLOAD_ONLY,
-                        onClick = { mode = FolderSyncMode.UPLOAD_ONLY },
-                        label = { Text(strings.folderSyncModeUploadOnly) }
-                    )
-                    FilterChip(
-                        selected = mode == FolderSyncMode.DOWNLOAD_ONLY,
-                        onClick = { mode = FolderSyncMode.DOWNLOAD_ONLY },
-                        label = { Text(strings.folderSyncModeDownloadOnly) }
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = mode == FolderSyncMode.TWO_WAY,
+                            onClick = { mode = FolderSyncMode.TWO_WAY },
+                            label = { Text(strings.folderSyncModeTwoWay) }
+                        )
+                        FilterChip(
+                            selected = mode == FolderSyncMode.UPLOAD_ONLY,
+                            onClick = { mode = FolderSyncMode.UPLOAD_ONLY },
+                            label = { Text(strings.folderSyncModeUploadOnly) }
+                        )
+                        FilterChip(
+                            selected = mode == FolderSyncMode.DOWNLOAD_ONLY,
+                            onClick = { mode = FolderSyncMode.DOWNLOAD_ONLY },
+                            label = { Text(strings.folderSyncModeDownloadOnly) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = mode == FolderSyncMode.MIRROR_UPLOAD,
+                            onClick = { mode = FolderSyncMode.MIRROR_UPLOAD },
+                            label = { Text(strings.folderSyncModeMirrorUpload) }
+                        )
+                        FilterChip(
+                            selected = mode == FolderSyncMode.MIRROR_DOWNLOAD,
+                            onClick = { mode = FolderSyncMode.MIRROR_DOWNLOAD },
+                            label = { Text(strings.folderSyncModeMirrorDownload) }
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(strings.folderSyncDepthLabel, style = FluentTheme.typography.caption)
+                        listOf(3, 5, 8, 12).forEach { depthOption ->
+                            FilterChip(
+                                selected = maxDepth == depthOption,
+                                onClick = { maxDepth = depthOption },
+                                label = { Text(depthOption.toString()) }
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -207,9 +251,15 @@ fun FolderSyncDialog(
                                 modifier = Modifier.fillMaxSize().padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                items(actionableItems, key = { it.relativePath }) { item ->
+                                items(actionableItems, key = { "${it.action}:${it.relativePath}" }) { item ->
                                     val checked = checkedPaths[item.relativePath] == true
-                                    val isUpload = item.action == FolderSyncAction.UPLOAD
+                                    val (actionIcon, actionTint, actionLabel) = when (item.action) {
+                                        FolderSyncAction.UPLOAD -> Triple(Icons.Regular.ArrowRight, FluentTheme.colors.text.accent.primary, strings.folderSyncUpload)
+                                        FolderSyncAction.DOWNLOAD -> Triple(Icons.Regular.ArrowLeft, FluentTheme.colors.system.success, strings.folderSyncDownload)
+                                        FolderSyncAction.DELETE_REMOTE -> Triple(Icons.Regular.Delete, FluentTheme.colors.system.critical, strings.folderSyncDeleteRemote)
+                                        FolderSyncAction.DELETE_LOCAL -> Triple(Icons.Regular.Delete, FluentTheme.colors.system.critical, strings.folderSyncDeleteLocal)
+                                        FolderSyncAction.SAME -> Triple(Icons.Regular.Checkmark, FluentTheme.colors.text.text.secondary, strings.folderSyncSame)
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -223,17 +273,18 @@ fun FolderSyncDialog(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Icon(
-                                            imageVector = if (isUpload) Icons.Regular.ArrowRight else Icons.Regular.ArrowLeft,
+                                            imageVector = actionIcon,
                                             contentDescription = null,
-                                            tint = if (isUpload) FluentTheme.colors.text.accent.primary else FluentTheme.colors.system.success,
+                                            tint = actionTint,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = if (isUpload) strings.folderSyncUpload else strings.folderSyncDownload,
+                                            text = actionLabel,
+                                            color = actionTint,
                                             style = FluentTheme.typography.caption,
                                             fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.width(56.dp)
+                                            modifier = Modifier.width(64.dp)
                                         )
                                         Text(
                                             text = item.relativePath,
@@ -242,7 +293,7 @@ fun FolderSyncDialog(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        val sizeBytes = if (isUpload) item.localEntry?.size ?: 0L else item.remoteEntry?.size ?: 0L
+                                        val sizeBytes = item.localEntry?.size ?: item.remoteEntry?.size ?: 0L
                                         Text(
                                             text = formatBytes(sizeBytes),
                                             style = FluentTheme.typography.caption,
@@ -262,11 +313,15 @@ fun FolderSyncDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = strings.folderSyncSummary(uploadsSelected, downloadsSelected),
+                        text = if (deletesSelected > 0) {
+                            strings.folderSyncSummaryAll(uploadsSelected, downloadsSelected, deletesSelected)
+                        } else {
+                            strings.folderSyncSummary(uploadsSelected, downloadsSelected)
+                        },
                         style = FluentTheme.typography.bodyStrong
                     )
                     Button(
-                        enabled = !isScanning && (uploadsSelected + downloadsSelected) > 0,
+                        enabled = !isScanning && (uploadsSelected + downloadsSelected + deletesSelected) > 0,
                         onClick = {
                             val selected = actionableItems.filter { checkedPaths[it.relativePath] == true }
                             onExecuteSync(selected)

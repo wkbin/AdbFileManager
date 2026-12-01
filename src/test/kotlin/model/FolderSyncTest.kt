@@ -71,5 +71,24 @@ class FolderSyncTest {
 
         val all = FolderSyncPlanner.scanLocalFiles(root, includeHidden = true)
         assertEquals(listOf(".hidden", "sub/inner.txt", "top.txt"), all.map { it.relativePath })
+
+        val depth1 = FolderSyncPlanner.scanLocalFiles(root, includeHidden = false, maxDepth = 1)
+        assertEquals(listOf("top.txt"), depth1.map { it.relativePath })
+    }
+
+    @Test
+    fun `mirror modes delete extra files on opposite side`() {
+        val local = listOf(SyncFileEntry("local_extra.txt", 10L, 1000L))
+        val remote = listOf(SyncFileEntry("remote_extra.txt", 20L, 1000L))
+
+        val mirrorUp = FolderSyncPlanner.computePlan(local, remote, FolderSyncMode.MIRROR_UPLOAD)
+            .associateBy { it.relativePath }
+        assertEquals(FolderSyncAction.UPLOAD, mirrorUp.getValue("local_extra.txt").action)
+        assertEquals(FolderSyncAction.DELETE_REMOTE, mirrorUp.getValue("remote_extra.txt").action)
+
+        val mirrorDown = FolderSyncPlanner.computePlan(local, remote, FolderSyncMode.MIRROR_DOWNLOAD)
+            .associateBy { it.relativePath }
+        assertEquals(FolderSyncAction.DELETE_LOCAL, mirrorDown.getValue("local_extra.txt").action)
+        assertEquals(FolderSyncAction.DOWNLOAD, mirrorDown.getValue("remote_extra.txt").action)
     }
 }

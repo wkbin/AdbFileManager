@@ -14,14 +14,16 @@ A desktop file manager for browsing and managing Android devices through ADB, bu
 - **Fluent UI** — controls and icons from [Compose Fluent UI](https://github.com/compose-fluent/compose-fluent-ui), with consistent dialogs, input validation, scrollbars, tooltips, and light/dark/system themes.
 - **Optional Kadb wireless backend** — pair with Android Wireless debugging and use direct wireless file transfers and shell commands, with mDNS connection-port discovery. The existing ADB backend remains available.
 
-- **Dual-pane file manager** — browse the local computer on the left and the Android device on the right, then copy files in either direction.
+- **Dual-pane file manager & draggable split** — browse the local computer on the left and the Android device on the right with a resizable, persisted split divider, right-click context menus, list/thumbnail grid modes, and safe OS Trash deletion on the local pane.
 - **Collapsible local pane** — collapse the local pane for a compact, device-focused layout. The preference is remembered between launches.
-- **Reliable Windows transfers** — paths are passed as structured process arguments, and uploads use an ASCII staging file plus an Android-side rename to preserve spaces, Chinese, Japanese, and other Unicode names on legacy Windows code pages.
-- **Drag and drop** — drag files between the local and Android panes or between the application and the operating system. Dedicated drag handles prevent accidental transfers when opening folders.
-- **Cancellable transfers** — cancelling a transfer stops its coroutine and ADB child process, resets the UI, and removes newly created incomplete files.
-- **Built-in code editor** — edit remote text files with syntax highlighting, find/replace, undo/redo, encoding selection, cursor position, and lossless UTF-8 saving.
-- **ADB terminal** — open multiple interactive terminal tabs, run commands, switch shell modes, and drop local files into commands.
-- **Device tools** — application list, APK backup and uninstall, screenshots, clipboard transfer, bookmarks, search, sorting, permissions, rename, copy, move, delete, and batch operations.
+- **Reliable Windows & high-speed batch transfers** — paths are passed as structured process arguments, uploads use an ASCII staging file plus an Android-side rename to preserve Unicode names, and large folders pack into `.zip` or `.tar.gz` streams automatically.
+- **Persistent transfer queue & conflict resolution** — background concurrency (1–4 workers), per-task pause/cancel/retry, and skip/replace/keep-both conflict dialogs.
+- **Drag and drop** — drag files between the local and Android panes or directly to the OS desktop/explorer.
+- **Root (`su`) & `run-as` parity** — inspect, upload, create, copy, move, rename, delete, and `chmod` files under root or debuggable app sandboxes.
+- **Built-in editors & viewers** — code/text editor (syntax highlighting, find/replace, format/minify, lossless encoding), zoomable image viewer, ZIP/APK archive browser, pure-Kotlin SQLite3 `.db` viewer (with search, DDL, `WITHOUT ROWID`, and CSV export), and read-only Hex binary inspector.
+- **Two-way folder sync** — compare local and remote folders recursively with Two-Way, Upload/Download-only, and Mirror modes, then execute sync via the transfer queue.
+- **Docked Logcat, ADB terminal & multi-device broadcast** — multi-tab ADB terminal with ANSI colors, Ctrl+C interrupt, and persistent custom snippets; docked and modal Logcat with level/process filters; and multi-device broadcast for Shell, APK install, and batch file push.
+- **Device & Scrcpy tools** — QR code pairing, mDNS wireless discovery, friendly device model names and custom aliases, App Manager (APK inspection, backup, freeze/unfreeze, uninstall), Scrcpy mirroring, screenshot, screen recording, and bidirectional clipboard.
 - **Adaptive desktop UI** — responsive initial window sizing, light/dark/system themes, and Chinese/English interfaces.
 
 ## Recent changes
@@ -99,7 +101,7 @@ You can also run **Build and release desktop apps** manually from the Actions ta
 5. Open supported text files on the Android side to edit them directly.
 6. Use the terminal button for interactive ADB or device-shell commands.
 
-The local pane intentionally focuses on navigation and transfer. Destructive local operations such as delete, rename, and permission changes are not exposed there.
+Both panes support right-click context menus, list/thumbnail grid views, and built-in inspection dialogs (images, archives, SQLite databases, and read-only Hex view). Local deletions use the OS Recycle Bin / Trash when supported, with confirmation prompts.
 
 ### Wireless debugging and Kadb
 

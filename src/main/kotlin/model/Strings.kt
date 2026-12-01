@@ -544,4 +544,20 @@ interface Strings {
     val multiDeviceChooseFileAndPush: String
     val multiDeviceChooseFolderAndPush: String
     fun logcatExportedInline(path: String): String
+
+    // Final Closeout: Hex Viewer, Local parity, FolderSync Mirror, Broadcast Snippets
+    val commonPreviewHex: String
+    fun hexPreviewTitle(name: String): String
+    fun hexPreviewSummary(bytes: Int, truncated: Boolean): String
+    val hexPreviewEmpty: String
+    val hexPreviewCopyHex: String
+    val localNewFile: String
+    val folderSyncRescan: String
+    val folderSyncModeMirrorUpload: String
+    val folderSyncModeMirrorDownload: String
+    val folderSyncDeleteRemote: String
+    val folderSyncDeleteLocal: String
+    val folderSyncDepthLabel: String
+    fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int): String
+    val multiDeviceSnippets: String
 }

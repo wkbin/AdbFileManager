@@ -558,6 +558,23 @@ class EnStrings : Strings {
     override val multiDeviceChooseFolderAndPush = "Choose Folder & Broadcast Push"
     override fun logcatExportedInline(path: String) = "Logcat exported to: $path"
 
+    override val commonPreviewHex = "Hex View"
+    override fun hexPreviewTitle(name: String) = "Hex Viewer - $name"
+    override fun hexPreviewSummary(bytes: Int, truncated: Boolean) =
+        if (truncated) "Showing first $bytes bytes (truncated)" else "$bytes bytes"
+    override val hexPreviewEmpty = "File is empty"
+    override val hexPreviewCopyHex = "Copy Hex"
+    override val localNewFile = "New file"
+    override val folderSyncRescan = "Rescan"
+    override val folderSyncModeMirrorUpload = "Mirror → Device (delete extra)"
+    override val folderSyncModeMirrorDownload = "Mirror → Local (delete extra)"
+    override val folderSyncDeleteRemote = "Del Remote"
+    override val folderSyncDeleteLocal = "Del Local"
+    override val folderSyncDepthLabel = "Depth"
+    override fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int) =
+        "$uploads upload, $downloads download, $deletes delete"
+    override val multiDeviceSnippets = "Snippets"
+
     private fun formatFileSize(bytes: Long): String {
         return when {
             bytes < 1024 -> "$bytes B"

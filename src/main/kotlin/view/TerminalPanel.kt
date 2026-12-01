@@ -354,7 +354,7 @@ internal fun appendDroppedFilePaths(command: String, files: List<File>): String 
 private fun quoteTerminalPath(path: String): String =
     "\"${path.replace("\"", "\\\"")}\""
 
-private val TERMINAL_SNIPPETS = listOf(
+internal val TERMINAL_SNIPPETS = listOf(
     "adb shell",
     "adb logcat -d -t 80",
     "adb shell pm list packages -3",

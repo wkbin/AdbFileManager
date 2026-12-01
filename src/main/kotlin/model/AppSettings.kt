@@ -25,6 +25,7 @@ object AppSettings {
     private const val KEY_LAST_REMOTE_DIR = "lastRemoteDir"
     private const val KEY_LOCAL_PANE_RATIO = "localPaneRatio"
     private const val KEY_GRID_VIEW_MODE = "gridViewMode"
+    private const val KEY_LOCAL_GRID_VIEW_MODE = "localGridViewMode"
     private const val KEY_CUSTOM_TERMINAL_SNIPPETS = "customTerminalSnippets"
     private const val KEY_DEVICE_ALIAS_PREFIX = "deviceAlias_"
     // Scrcpy settings
@@ -197,6 +198,7 @@ object AppSettings {
         transferConcurrency = 1
         localPaneRatio = 0.5f
         gridViewMode = false
+        localGridViewMode = false
         scrcpyMaxFps = 60
         scrcpyBitrate = 0
         scrcpyTurnScreenOff = false
@@ -209,6 +211,13 @@ object AppSettings {
         get() = runCatching { preferences.getBoolean(KEY_GRID_VIEW_MODE, false) }.getOrDefault(false)
         set(value) {
             runCatching { preferences.putBoolean(KEY_GRID_VIEW_MODE, value) }
+        }
+
+    /** 本地文件窗格是否使用缩略图网格视图 */
+    var localGridViewMode: Boolean
+        get() = runCatching { preferences.getBoolean(KEY_LOCAL_GRID_VIEW_MODE, false) }.getOrDefault(false)
+        set(value) {
+            runCatching { preferences.putBoolean(KEY_LOCAL_GRID_VIEW_MODE, value) }
         }
 
     /** 左右双栏宽度比例（左侧本地窗格占比，范围 0.25f..0.75f） */

@@ -2,6 +2,7 @@ package view.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,9 +59,13 @@ import view.fluent.CardDefaults
 import view.fluent.Checkbox
 import view.fluent.CircularProgressIndicator
 import view.fluent.DialogSurface
+import view.fluent.DropdownMenu
+import view.fluent.DropdownMenuItem
 import view.fluent.FilterChip
 import view.fluent.HorizontalDivider
 import view.fluent.IconButton
+import view.fluent.LinearProgressIndicator
+import view.fluent.OutlinedButton
 import view.fluent.OutlinedTextField
 import view.fluent.ScrollableList
 import java.io.File
@@ -79,7 +84,7 @@ fun MultiDeviceBroadcastDialog(
     visible: Boolean,
     devices: List<AdbDevice>,
     onRunShell: suspend (AdbDevice, String) -> List<String>,
-    onInstallApk: suspend (AdbDevice, File) -> String,
+    onInstallApk: suspend (AdbDevice, File, (Int) -> Unit) -> String,
     onPushPath: suspend (AdbDevice, File, String) -> String = { _, _, _ -> "" },
     onDismiss: () -> Unit
 ) {
@@ -94,9 +99,11 @@ fun MultiDeviceBroadcastDialog(
     }
     var activeTab by remember { mutableStateOf(BroadcastTab.SHELL) }
     var command by remember { mutableStateOf("") }
+    var showShellSnippets by remember { mutableStateOf(false) }
     var remoteDestDir by remember { mutableStateOf("/sdcard/Download") }
     var isRunning by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<BroadcastDeviceResult>>(emptyList()) }
+    val progressByDevice = remember { mutableStateMapOf<String, Int>() }
 
     val selectedDevices = devices.filter { selectedIds[it.deviceId] == true }
 
@@ -104,6 +111,7 @@ fun MultiDeviceBroadcastDialog(
         if (selectedDevices.isEmpty() || isRunning) return
         isRunning = true
         results = emptyList()
+        progressByDevice.clear()
         scope.launch {
             try {
                 val collected = coroutineScope {
@@ -245,6 +253,33 @@ fun MultiDeviceBroadcastDialog(
                                 leadingIcon = { Icon(Icons.Regular.Code, contentDescription = null) },
                                 modifier = Modifier.weight(1f)
                             )
+                            Box {
+                                OutlinedButton(onClick = { showShellSnippets = true }) {
+                                    Text(strings.multiDeviceSnippets)
+                                }
+                                DropdownMenu(
+                                    expanded = showShellSnippets,
+                                    onDismissRequest = { showShellSnippets = false }
+                                ) {
+                                    val deviceSnippets = remember(showShellSnippets) {
+                                        val defaults = view.TERMINAL_SNIPPETS
+                                            .filter { it.startsWith("adb shell ") }
+                                            .map { it.removePrefix("adb shell ") }
+                                        val customs = AppSettings.customTerminalSnippets
+                                            .map { it.removePrefix("adb shell ") }
+                                        (customs + defaults).distinct()
+                                    }
+                                    deviceSnippets.forEach { snippet ->
+                                        DropdownMenuItem(
+                                            text = { Text(snippet, fontFamily = FontFamily.Monospace) },
+                                            onClick = {
+                                                command = snippet
+                                                showShellSnippets = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = {
                                     val cmd = command.trim()
@@ -267,7 +302,9 @@ fun MultiDeviceBroadcastDialog(
                             onClick = {
                                 val apk = chooseLocalApkFile()
                                 if (apk != null) {
-                                    executeBroadcast { dev -> onInstallApk(dev, apk) }
+                                    executeBroadcast { dev ->
+                                        onInstallApk(dev, apk) { pct -> progressByDevice[dev.deviceId] = pct }
+                                    }
                                 }
                             },
                             enabled = !isRunning && selectedDevices.isNotEmpty()
@@ -320,12 +357,35 @@ fun MultiDeviceBroadcastDialog(
 
                 Spacer(Modifier.height(10.dp))
                 if (isRunning) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text(strings.multiDeviceRunning)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(strings.multiDeviceRunning)
+                        }
+                        selectedDevices.forEach { dev ->
+                            val pct = progressByDevice[dev.deviceId]
+                            if (pct != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = dev.displayName(AppSettings.deviceAlias(dev.deviceId)),
+                                        style = FluentTheme.typography.caption,
+                                        modifier = Modifier.width(180.dp)
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { pct.coerceIn(0, 100) / 100f },
+                                        modifier = Modifier.weight(1f).height(4.dp)
+                                    )
+                                    Text("${pct.coerceIn(0, 100)}%", style = FluentTheme.typography.caption)
+                                }
+                            }
+                        }
                     }
                 } else if (results.isNotEmpty()) {
                     val ok = results.count { it.success }
