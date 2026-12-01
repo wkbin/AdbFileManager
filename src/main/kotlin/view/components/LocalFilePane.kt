@@ -67,6 +67,7 @@ import model.isLikelyWritableLocalDirectory
 import model.listLocalDirectoryItems
 import utils.ApkInspector
 import view.components.dnd.adbDndTarget
+import model.RemoteFileTransfer
 import view.components.dnd.localFileDndSource
 import view.fluent.CircularProgressIndicator
 import view.fluent.DropdownMenu
@@ -84,7 +85,8 @@ fun LocalFilePane(
     onActivate: () -> Unit,
     onPathChanged: (File) -> Unit,
     onCopyToRemote: (files: List<File>) -> Unit,
-    onDropFromRemote: (files: List<File>, destinationDirectory: File) -> Unit,
+    onDropFromRemote: (RemoteFileTransfer, destinationDirectory: File) -> Unit,
+    onDropLocalFiles: (List<File>, destinationDirectory: File) -> Unit,
     refreshVersion: Int,
     collapsed: Boolean,
     onCollapsedChange: (Boolean) -> Unit,
@@ -201,9 +203,10 @@ fun LocalFilePane(
     ) {
         if (collapsed) {
             Column(
-                modifier = Modifier.fillMaxSize().adbDndTarget { files ->
-                    onDropFromRemote(files, directory)
-                },
+                modifier = Modifier.fillMaxSize().adbDndTarget(
+                    onDropRemote = { onDropFromRemote(it, directory) },
+                    onDropFiles = { onDropLocalFiles(it, directory) }
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 IconButton(onClick = { onCollapsedChange(false) }) {
@@ -220,9 +223,10 @@ fun LocalFilePane(
         }
 
         Column(
-            Modifier.fillMaxSize().adbDndTarget { files ->
-                onDropFromRemote(files, directory)
-            }
+            Modifier.fillMaxSize().adbDndTarget(
+                onDropRemote = { onDropFromRemote(it, directory) },
+                onDropFiles = { onDropLocalFiles(it, directory) }
+            )
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth().clickable {
@@ -319,6 +323,21 @@ fun LocalFilePane(
                     Icon(Icons.Regular.ArrowClockwise, strings.commonRefresh)
                 }
             }
+
+            val localPath = directory.absoluteFile.toPath()
+            PathNavigator(
+                currentPath = localPath.map { it.toString() },
+                rootLabel = localPath.root?.toString(),
+                onPathClick = { index ->
+                    val root = localPath.root
+                    if (root != null) navigate(
+                        if (index < 0) root.toFile() else root.resolve(localPath.subpath(0, index + 1)).toFile()
+                    )
+                },
+                onPathInput = {},
+                showPathEditor = false,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),

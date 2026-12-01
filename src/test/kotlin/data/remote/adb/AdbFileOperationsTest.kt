@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import model.TransferConflictAction
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -15,6 +16,51 @@ import kotlin.test.assertTrue
 
 class AdbFileOperationsTest {
     private val device = AdbDevice("test-device", AdbWifiState.WIFI_UNAVAILABLE)
+
+    @Test
+    fun `queued upload retains its device after the selected device changes`() = runBlocking {
+        val root = createTempDirectory("afm-transfer-device").toFile()
+        try {
+            val source = File(root, "name.txt").apply { writeText("content") }
+            val adb = RecordingAdb().apply {
+                shellResponse = { args ->
+                    if (args.last().contains("echo committed")) listOf("committed") else emptyList()
+                }
+            }
+            val poller = AdbDevicePoller(adb)
+            poller.connect(device)
+            val queuedOperations = poller.filesFor(device)
+            poller.connect(AdbDevice("another-device", AdbWifiState.WIFI_UNAVAILABLE))
+
+            val destination = "/original/path/${source.name}"
+            val result = queuedOperations.pushTransfer(source, destination, { error("Unexpected conflict") }) { }
+
+            assertEquals(destination, result)
+            assertEquals(setOf(device), adb.targetedDevices.toSet())
+            assertTrue(adb.pushes.single().remotePath != destination)
+            assertTrue(adb.shellCalls.any { it.args.last().contains(destination) && it.args.last().contains("echo committed") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `upload skips a same-name target before writing staged data`() = runBlocking {
+        val root = createTempDirectory("afm-transfer-skip").toFile()
+        try {
+            val source = File(root, "name.txt").apply { writeText("content") }
+            val adb = RecordingAdb().apply { shellResponse = { listOf("exists") } }
+            val operations = AdbFileOperations(adb, { device })
+
+            val result = operations.pushTransfer(source, "/original/name.txt", { TransferConflictAction.SKIP }) { }
+
+            assertEquals(null, result)
+            assertTrue(adb.pushes.isEmpty())
+            assertEquals(1, adb.shellCalls.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun `windows push stages problematic names and restores exact remote name`() = runBlocking {
@@ -375,6 +421,7 @@ class AdbFileOperationsTest {
     private class RecordingAdb : Adb {
         val pushes = mutableListOf<PushCall>()
         val shellCalls = mutableListOf<ShellCall>()
+        val targetedDevices = mutableListOf<AdbDevice>()
         var shellResponse: (List<String>) -> List<String> = { emptyList() }
 
         override fun getAdbPath(): String = "adb"
@@ -382,6 +429,7 @@ class AdbFileOperationsTest {
         override suspend fun wifiState(deviceId: String): AdbWifiState = AdbWifiState.WIFI_UNAVAILABLE
         override suspend fun connect(ipAddress: String, port: String): AdbWifiState = AdbWifiState.WIFI_UNAVAILABLE
         override suspend fun pair(ipAddress: String, port: String, code: String): List<String> = emptyList()
+        override suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit) = Unit
         override suspend fun listAvds(): List<AndroidVirtualDevice> = emptyList()
 
         override suspend fun shell(
@@ -389,6 +437,7 @@ class AdbFileOperationsTest {
             vararg args: String,
             throwOnError: Boolean
         ): List<String> {
+            targetedDevices += adbDevice
             shellCalls += ShellCall(args.toList(), throwOnError)
             return shellResponse(args.toList())
         }
@@ -399,6 +448,7 @@ class AdbFileOperationsTest {
             remotePath: String,
             throwOnError: Boolean
         ): List<String> {
+            targetedDevices += adbDevice
             recordPush(localPath, remotePath)
             return emptyList()
         }
@@ -416,6 +466,7 @@ class AdbFileOperationsTest {
             remotePath: String,
             progressCallback: AdbTransferProgress
         ): Flow<String> = flow {
+            targetedDevices += adbDevice
             recordPush(localPath, remotePath)
             progressCallback.onProgress(100)
             emit("uploaded")

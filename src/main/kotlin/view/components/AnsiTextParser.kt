@@ -80,8 +80,29 @@ object AnsiTextParser {
     /**
      * Parses ANSI text containing SGR color and style sequences into a Compose AnnotatedString.
      */
-    fun parse(text: String, defaultColor: Color = DEFAULT_TEXT_COLOR, darkTheme: Boolean = true): AnnotatedString {
-        if (!text.contains('\u001B') && !text.contains('\r')) {
+    fun parse(text: String, defaultColor: Color = DEFAULT_TEXT_COLOR, darkTheme: Boolean = true): AnnotatedString =
+        parseChunk(text, defaultColor, darkTheme, SgrStyle())
+
+    internal class Stream(private val defaultColor: Color, private val darkTheme: Boolean) {
+        private val style = SgrStyle()
+
+        fun parse(text: String): AnnotatedString = parseChunk(text, defaultColor, darkTheme, style)
+
+        fun preview(text: String): AnnotatedString = parseChunk(text, defaultColor, darkTheme, style.copy())
+    }
+
+    private data class SgrStyle(
+        var foregroundColor: Color? = null,
+        var backgroundColor: Color? = null,
+        var isBold: Boolean = false,
+        var isDim: Boolean = false,
+        var isItalic: Boolean = false,
+        var isUnderline: Boolean = false,
+        var isStrikethrough: Boolean = false
+    )
+
+    private fun parseChunk(text: String, defaultColor: Color, darkTheme: Boolean, style: SgrStyle): AnnotatedString {
+        if (style == SgrStyle() && !text.contains('\u001B') && !text.contains('\r')) {
             return AnnotatedString(text)
         }
 
@@ -90,30 +111,23 @@ object AnsiTextParser {
 
         return buildAnnotatedString {
             var currentIndex = 0
-            var foregroundColor: Color? = null
-            var backgroundColor: Color? = null
-            var isBold = false
-            var isDim = false
-            var isItalic = false
-            var isUnderline = false
-            var isStrikethrough = false
 
             fun getCurrentSpanStyle(): SpanStyle {
                 val effectiveColor = when {
-                    foregroundColor != null -> foregroundColor!!
-                    isDim -> defaultColor.copy(alpha = 0.6f)
+                    style.foregroundColor != null -> style.foregroundColor!!
+                    style.isDim -> defaultColor.copy(alpha = 0.6f)
                     else -> defaultColor
                 }
 
                 val textDecorations = mutableListOf<TextDecoration>()
-                if (isUnderline) textDecorations.add(TextDecoration.Underline)
-                if (isStrikethrough) textDecorations.add(TextDecoration.LineThrough)
+                if (style.isUnderline) textDecorations.add(TextDecoration.Underline)
+                if (style.isStrikethrough) textDecorations.add(TextDecoration.LineThrough)
 
                 return SpanStyle(
                     color = effectiveColor,
-                    background = backgroundColor ?: Color.Transparent,
-                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+                    background = style.backgroundColor ?: Color.Transparent,
+                    fontWeight = if (style.isBold) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (style.isItalic) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = when {
                         textDecorations.isEmpty() -> TextDecoration.None
                         textDecorations.size == 1 -> textDecorations.first()
@@ -156,37 +170,37 @@ object AnsiTextParser {
                         val code = codes[index]
                         when (code) {
                             0 -> {
-                                foregroundColor = null
-                                backgroundColor = null
-                                isBold = false
-                                isDim = false
-                                isItalic = false
-                                isUnderline = false
-                                isStrikethrough = false
+                                style.foregroundColor = null
+                                style.backgroundColor = null
+                                style.isBold = false
+                                style.isDim = false
+                                style.isItalic = false
+                                style.isUnderline = false
+                                style.isStrikethrough = false
                             }
-                            1 -> isBold = true
-                            2 -> isDim = true
-                            3 -> isItalic = true
-                            4 -> isUnderline = true
-                            9 -> isStrikethrough = true
+                            1 -> style.isBold = true
+                            2 -> style.isDim = true
+                            3 -> style.isItalic = true
+                            4 -> style.isUnderline = true
+                            9 -> style.isStrikethrough = true
                             22 -> {
-                                isBold = false
-                                isDim = false
+                                style.isBold = false
+                                style.isDim = false
                             }
-                            23 -> isItalic = false
-                            24 -> isUnderline = false
-                            29 -> isStrikethrough = false
-                            in 30..37, in 90..97 -> foregroundColor = foregroundPalette[code]
-                            39 -> foregroundColor = null
-                            in 40..47, in 100..107 -> backgroundColor = ANSI_BACKGROUND[code]
-                            49 -> backgroundColor = null
+                            23 -> style.isItalic = false
+                            24 -> style.isUnderline = false
+                            29 -> style.isStrikethrough = false
+                            in 30..37, in 90..97 -> style.foregroundColor = foregroundPalette[code]
+                            39 -> style.foregroundColor = null
+                            in 40..47, in 100..107 -> style.backgroundColor = ANSI_BACKGROUND[code]
+                            49 -> style.backgroundColor = null
                             38 -> {
                                 // Extended foreground color (256-color or 24-bit TrueColor)
                                 if (index + 2 < codes.size && codes[index + 1] == 5) {
-                                    foregroundColor = parse256Color(codes[index + 2], foregroundPalette)
+                                    style.foregroundColor = parse256Color(codes[index + 2], foregroundPalette)
                                     index += 2
                                 } else if (index + 4 < codes.size && codes[index + 1] == 2) {
-                                    foregroundColor = Color(
+                                    style.foregroundColor = Color(
                                         codes[index + 2].coerceIn(0, 255),
                                         codes[index + 3].coerceIn(0, 255),
                                         codes[index + 4].coerceIn(0, 255)
@@ -197,10 +211,10 @@ object AnsiTextParser {
                             48 -> {
                                 // Extended background color (256-color or 24-bit TrueColor)
                                 if (index + 2 < codes.size && codes[index + 1] == 5) {
-                                    backgroundColor = parse256Color(codes[index + 2], foregroundPalette)
+                                    style.backgroundColor = parse256Color(codes[index + 2], foregroundPalette)
                                     index += 2
                                 } else if (index + 4 < codes.size && codes[index + 1] == 2) {
-                                    backgroundColor = Color(
+                                    style.backgroundColor = Color(
                                         codes[index + 2].coerceIn(0, 255),
                                         codes[index + 3].coerceIn(0, 255),
                                         codes[index + 4].coerceIn(0, 255)

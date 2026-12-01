@@ -1,43 +1,31 @@
 package view.components.dnd
 
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import model.RemoteFileTransfer
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.File
 
-class PlaceholderTransferable(
-    private val remoteFilePath: String,
-    private val onRequestExport: suspend (String) -> Unit
+internal class PlaceholderTransferable(
+    private val source: RemoteFileTransfer,
+    private val preparedFile: File? = null
 ) : Transferable {
-
-    private val tempFile: File by lazy {
-        val fileName = remoteFilePath.substringAfterLast("/")
-        val tempDir = File(System.getProperty("java.io.tmpdir"), "adb_drag_${System.currentTimeMillis()}")
-        tempDir.mkdirs()
-        val localFile = File(tempDir, fileName)
-
-        // Block until adb pull completes so the external drop target receives the full file.
-        // Called from AWT DnD thread, not Compose main thread, so runBlocking is safe here.
-        runBlocking {
-            withTimeout(EXPORT_TIMEOUT_MS) {
-                onRequestExport(localFile.absolutePath)
-            }
-        }
-
-        localFile
-    }
-
-    override fun getTransferDataFlavors(): Array<out DataFlavor?> =
-        arrayOf(DataFlavor.javaFileListFlavor)
+    override fun getTransferDataFlavors(): Array<DataFlavor> =
+        if (preparedFile == null) arrayOf(remoteFileFlavor) else arrayOf(DataFlavor.javaFileListFlavor, remoteFileFlavor)
 
     override fun isDataFlavorSupported(flavor: DataFlavor?): Boolean =
-        DataFlavor.javaFileListFlavor.isMimeTypeEqual(flavor)
+        flavor == remoteFileFlavor || (preparedFile != null && flavor == DataFlavor.javaFileListFlavor)
 
-    override fun getTransferData(flavor: DataFlavor?): Any =
-        listOf(tempFile)
+    override fun getTransferData(flavor: DataFlavor?): Any = when {
+        flavor == remoteFileFlavor -> source
+        flavor == DataFlavor.javaFileListFlavor && preparedFile != null -> listOf(preparedFile)
+        else -> throw UnsupportedFlavorException(flavor)
+    }
 
     companion object {
-        private const val EXPORT_TIMEOUT_MS = 60_000L
+        val remoteFileFlavor = DataFlavor(
+            "${DataFlavor.javaJVMLocalObjectMimeType};class=${RemoteFileTransfer::class.java.name}",
+            "ADB remote file"
+        )
     }
 }

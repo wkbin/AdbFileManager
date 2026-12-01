@@ -25,7 +25,9 @@ data class AdbShellSessionState(
     val output: String = "",
     val mode: TerminalMode = TerminalMode.ADB,
     val currentDirectory: String = "/",
-    val closed: Boolean = false
+    val closed: Boolean = false,
+    val outputOffset: Long = 0L,
+    val outputGeneration: Long = 0L
 )
 
 data class TerminalCompletion(
@@ -82,7 +84,7 @@ class AdbShellSession internal constructor(
     }
 
     fun clear() {
-        _state.update { it.copy(output = "") }
+        _state.update { it.copy(output = "", outputOffset = 0L, outputGeneration = it.outputGeneration + 1) }
     }
 
     fun interrupt() {
@@ -375,7 +377,7 @@ class AdbShellSession internal constructor(
             } else {
                 combined
             }
-            state.copy(output = trimmed)
+            state.copy(output = trimmed, outputOffset = state.outputOffset + combined.length - trimmed.length)
         }
     }
 

@@ -67,6 +67,20 @@ class AnsiTextParserTest {
     }
 
     @Test
+    fun `terminal output retains color across chunks and after buffer rollover`() {
+        val renderer = TerminalOutputRenderer(Color.White, darkTheme = true)
+        val first = "\u001B[31mred\n"
+        assertEquals("red\n", renderer.render(first, 0, 0).text)
+        val updated = renderer.render(first + "next", 0, 0)
+        assertEquals("red\nnext", updated.text)
+        assertEquals(Color(0xFFFF7B72), updated.spanStyles.last().item.color)
+        val rolled = renderer.render("next\n", first.length.toLong(), 0)
+        assertEquals("next\n", rolled.text)
+        assertEquals(Color(0xFFFF7B72), rolled.spanStyles.last().item.color)
+        assertTrue(renderer.render("plain", 0, 1).spanStyles.isEmpty())
+    }
+
+    @Test
     fun `strips non-SGR sequences such as cursor and clear screen codes`() {
         val input = "\u001B[2J\u001B[H\u001B[?25hReady"
         val stripped = AnsiTextParser.stripAnsi(input)

@@ -59,6 +59,8 @@ fun SettingsDialog(
     var defaultExportDir by remember(visible) { mutableStateOf(AppSettings.defaultExportDir) }
     var showHiddenFiles by remember(visible) { mutableStateOf(AppSettings.showHiddenFiles) }
     var defaultSortType by remember(visible) { mutableStateOf(AppSettings.defaultSortType) }
+    var transferConcurrency by remember(visible) { mutableStateOf(AppSettings.transferConcurrency) }
+    var showConcurrencyDropdown by remember(visible) { mutableStateOf(false) }
     var showSortDropdown by remember { mutableStateOf(false) }
     var scrcpyMaxFps by remember(visible) { mutableStateOf(AppSettings.scrcpyMaxFps.toString()) }
     var scrcpyBitrate by remember(visible) { mutableStateOf(AppSettings.scrcpyBitrate.toString()) }
@@ -67,6 +69,7 @@ fun SettingsDialog(
     var scrcpyCustomPath by remember(visible) { mutableStateOf(AppSettings.scrcpyCustomPath) }
     var isUpdatingScrcpy by remember(visible) { mutableStateOf(false) }
     var scrcpyUpdateStatus by remember(visible) { mutableStateOf<String?>(null) }
+    var scrcpyUpdateFailed by remember(visible) { mutableStateOf(false) }
 
     // Test ADB state
     var isTestingAdb by remember { mutableStateOf(false) }
@@ -408,6 +411,26 @@ fun SettingsDialog(
                         }
                     }
 
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(strings.transferConcurrency, modifier = Modifier.weight(1f))
+                        Box {
+                            OutlinedButton(onClick = { showConcurrencyDropdown = true }) { Text(transferConcurrency.toString()) }
+                            DropdownMenu(showConcurrencyDropdown, onDismissRequest = { showConcurrencyDropdown = false }) {
+                                (1..4).forEach { count ->
+                                    DropdownMenuItem(text = { Text(count.toString()) }, onClick = {
+                                        transferConcurrency = count
+                                        showConcurrencyDropdown = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(24.dp))
                     HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
                     Spacer(Modifier.height(16.dp))
@@ -520,9 +543,11 @@ fun SettingsDialog(
                                         }
                                     )
                                 }.onSuccess {
-                                    scrcpyUpdateStatus = "scrcpy ready"
+                                    scrcpyUpdateFailed = false
+                                    scrcpyUpdateStatus = strings.scrcpyReady
                                 }.onFailure {
-                                    scrcpyUpdateStatus = "${it.message ?: "Error"}"
+                                    scrcpyUpdateFailed = true
+                                    scrcpyUpdateStatus = it.message ?: strings.actionFailed
                                 }
                                 isUpdatingScrcpy = false
                             }
@@ -541,7 +566,7 @@ fun SettingsDialog(
                         Text(
                             status,
                             style = FluentTheme.typography.caption,
-                            color = if (status.startsWith("更新失败")) {
+                            color = if (scrcpyUpdateFailed) {
                                 FluentTheme.colors.system.critical
                             } else FluentTheme.colors.text.text.secondary
                         )
@@ -567,6 +592,7 @@ fun SettingsDialog(
                             defaultExportDir = AppSettings.defaultExportDir
                             showHiddenFiles = AppSettings.showHiddenFiles
                             defaultSortType = AppSettings.defaultSortType
+                            transferConcurrency = AppSettings.transferConcurrency
                             scrcpyMaxFps = AppSettings.scrcpyMaxFps.toString()
                             scrcpyBitrate = AppSettings.scrcpyBitrate.toString()
                             scrcpyTurnScreenOff = AppSettings.scrcpyTurnScreenOff
@@ -592,6 +618,7 @@ fun SettingsDialog(
                                 AppSettings.defaultExportDir = defaultExportDir
                                 AppSettings.showHiddenFiles = showHiddenFiles
                                 AppSettings.defaultSortType = defaultSortType
+                                AppSettings.transferConcurrency = transferConcurrency
                                 AppSettings.scrcpyMaxFps = (scrcpyMaxFps.toIntOrNull() ?: 0).coerceIn(0, 120)
                                 AppSettings.scrcpyBitrate = (scrcpyBitrate.toIntOrNull() ?: 0).coerceAtLeast(0)
                                 AppSettings.scrcpyTurnScreenOff = scrcpyTurnScreenOff

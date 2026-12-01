@@ -18,6 +18,8 @@ class AdbDevicePoller(private val adb: Adb) {
 
     private val fileOperations = AdbFileOperations(adb, { _currentDevice.value })
 
+    fun filesFor(device: AdbDevice): AdbFileOperations = AdbFileOperations(adb, { device })
+
     fun startPolling(scope: CoroutineScope) = scope.launch(Dispatchers.IO) {
         while (isActive) {
             try {
@@ -141,10 +143,8 @@ class AdbDevicePoller(private val adb: Adb) {
     suspend fun pushClipboard(text: String) = fileOperations.pushClipboard(text)
     suspend fun readClipboardAttempt(): String? = fileOperations.readClipboardAttempt()
     fun logcatFlow(): kotlinx.coroutines.flow.Flow<String> = fileOperations.logcatFlow()
+    suspend fun logcatProcesses() = fileOperations.logcatProcesses()
     suspend fun clearLogcat() = fileOperations.clearLogcat()
-    suspend fun startScreenRecord(remotePath: String) = fileOperations.startScreenRecord(remotePath)
-    suspend fun stopScreenRecordAndPull(remotePath: String, destinationPath: String) =
-        fileOperations.stopScreenRecordAndPull(remotePath, destinationPath)
 
     fun pushWithProgress(
         localPath: String,

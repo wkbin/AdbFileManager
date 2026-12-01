@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skiko.hostOs
 import java.io.File
+import java.awt.Rectangle
 import java.util.prefs.Preferences
 
 enum class AdbMode(val displayName: String) {
@@ -71,6 +72,10 @@ object AppSettings {
             runCatching { preferences.putBoolean(KEY_SHOW_HIDDEN_FILES, value) }
         }
 
+    var transferConcurrency: Int
+        get() = preferences.getInt("transferConcurrency", 1).coerceIn(1, 4)
+        set(value) { preferences.putInt("transferConcurrency", value.coerceIn(1, 4)) }
+
     var defaultSortType: SortType
         get() {
             val name = runCatching { preferences.get(KEY_DEFAULT_SORT_TYPE, SortType.TYPE_ASC.name) }.getOrDefault(SortType.TYPE_ASC.name)
@@ -110,6 +115,37 @@ object AppSettings {
         get() = runCatching { preferences.get(KEY_LAST_REMOTE_DIR, "") }.getOrDefault("")
         set(value) {
             runCatching { preferences.put(KEY_LAST_REMOTE_DIR, value) }
+        }
+
+    fun remoteDirectory(deviceId: String): String {
+        val devicePreferences = preferences.node("remoteDirectories")
+        val key = remoteDirectoryKey(deviceId)
+        val saved = devicePreferences.get(key, "")
+        if (saved.isNotBlank()) return saved
+        val legacy = lastRemoteDir
+        if (legacy.isNotBlank()) {
+            devicePreferences.put(key, legacy)
+            preferences.remove(KEY_LAST_REMOTE_DIR)
+        }
+        return legacy
+    }
+
+    fun saveRemoteDirectory(deviceId: String, path: String) {
+        val key = remoteDirectoryKey(deviceId)
+        preferences.node("remoteDirectories").put(key, path)
+    }
+
+    private fun remoteDirectoryKey(deviceId: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(deviceId.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    var windowBounds: Rectangle?
+        get() = preferences.get("windowBounds", "").split(',').mapNotNull(String::toIntOrNull)
+            .takeIf { it.size == 4 && it[2] > 0 && it[3] > 0 }
+            ?.let { Rectangle(it[0], it[1], it[2], it[3]) }
+        set(value) {
+            if (value != null && value.width > 0 && value.height > 0) {
+                preferences.put("windowBounds", listOf(value.x, value.y, value.width, value.height).joinToString(","))
+            }
         }
 
     fun getExportDirectory(): File {
@@ -154,6 +190,7 @@ object AppSettings {
         defaultExportDir = File(System.getProperty("user.home"), "Downloads").absolutePath
         showHiddenFiles = true
         defaultSortType = SortType.TYPE_ASC
+        transferConcurrency = 1
         scrcpyMaxFps = 60
         scrcpyBitrate = 0
         scrcpyTurnScreenOff = false

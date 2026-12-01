@@ -1,5 +1,6 @@
 package data.remote.adb
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -11,6 +12,8 @@ import kotlinx.coroutines.withContext
 import model.AppInfo
 import model.AppListFilter
 import model.RemoteAccessMode
+import model.TransferConflictAction
+import model.chooseTransferDestination
 import net.dongliu.apk.parser.ApkFile
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.skiko.hostOs
@@ -66,6 +69,22 @@ class AdbFileOperations(
         }
         val inner = "cd $targetPath && find . -maxdepth 1 -mindepth 1 $hiddenFilter -exec stat -L -c '$statFormat' {} + 2>/dev/null"
         return runElevated(device, inner, accessMode, runAsPackage, throwOnError = false)
+    }
+
+    suspend fun suggestDirectories(
+        parent: String,
+        prefix: String,
+        accessMode: RemoteAccessMode,
+        runAsPackage: String
+    ): List<String> {
+        val device = currentDeviceProvider() ?: return emptyList()
+        val path = absoluteRemotePath(parent)
+        val lines = runElevated(
+            device, "find -L ${shellQuote(path)} -mindepth 1 -maxdepth 1 -type d 2>/dev/null",
+            accessMode, runAsPackage, throwOnError = false
+        )
+        return lines.filter { it.startsWith("/") && it.substringAfterLast('/').startsWith(prefix, ignoreCase = true) }
+            .sorted().take(6)
     }
 
     suspend fun searchFiles(
@@ -153,16 +172,19 @@ class AdbFileOperations(
         innerCommand: String,
         accessMode: RemoteAccessMode,
         runAsPackage: String,
-        throwOnError: Boolean
+        throwOnError: Boolean,
+        quiet: Boolean = false
     ): List<String> {
-        return when (accessMode) {
-            RemoteAccessMode.STANDARD -> adb.shell(device, "sh", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
-            RemoteAccessMode.ROOT_SU -> adb.shell(device, "su", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
+        val args = when (accessMode) {
+            RemoteAccessMode.STANDARD -> arrayOf("sh", "-c", shellQuote(innerCommand))
+            RemoteAccessMode.ROOT_SU -> arrayOf("su", "-c", shellQuote(innerCommand))
             RemoteAccessMode.RUN_AS -> {
                 require(runAsPackage.isNotBlank()) { "请先填写调试包名 (run-as package)" }
-                adb.shell(device, "run-as", shellQuote(runAsPackage.trim()), "sh", "-c", shellQuote(innerCommand), throwOnError = throwOnError)
+                arrayOf("run-as", shellQuote(runAsPackage.trim()), "sh", "-c", shellQuote(innerCommand))
             }
         }
+        return if (quiet) adb.shellQuiet(device, *args, throwOnError = throwOnError)
+            else adb.shell(device, *args, throwOnError = throwOnError)
     }
 
     suspend fun push(originPath: String, destinationPath: String) {
@@ -219,6 +241,130 @@ class AdbFileOperations(
         }
     }
 
+    suspend fun readFilePrefix(
+        path: String,
+        maxBytes: Int,
+        accessMode: RemoteAccessMode,
+        runAsPackage: String
+    ): ByteArray {
+        require(maxBytes > 0)
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val source = shellQuote(absoluteRemotePath(path))
+        val encoded = runElevated(
+            device, "set -o pipefail; head -c $maxBytes < $source | base64",
+            accessMode, runAsPackage, throwOnError = true, quiet = true
+        ).joinToString("") { it.trim() }
+        return java.util.Base64.getDecoder().decode(encoded)
+    }
+
+    suspend fun measureDirectory(
+        path: String,
+        accessMode: RemoteAccessMode,
+        runAsPackage: String
+    ): Long {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        return runElevated(device, directorySizeCommand(absoluteRemotePath(path)), accessMode, runAsPackage,
+            throwOnError = true).firstNotNullOfOrNull { it.trim().toLongOrNull() } ?: 0L
+    }
+
+    suspend fun pullTransfer(
+        source: String,
+        staged: File,
+        isDirectory: Boolean,
+        accessMode: RemoteAccessMode,
+        runAsPackage: String,
+        onProgress: AdbTransferProgress
+    ) {
+        if (accessMode != RemoteAccessMode.STANDARD) {
+            pull(source, staged.absolutePath, accessMode, runAsPackage)
+        } else {
+            val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+            adb.pullWithProgress(device, absoluteRemotePath(source), staged.absolutePath, onProgress).collect { }
+        }
+        check(if (isDirectory) staged.isDirectory else staged.isFile) { "Downloaded item is missing or has changed type: $source" }
+    }
+
+    suspend fun pushTransfer(
+        source: File,
+        destination: String,
+        onConflict: suspend (String) -> TransferConflictAction,
+        onProgress: AdbTransferProgress
+    ): String? {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val target = absoluteRemotePath(destination)
+        val parent = target.substringBeforeLast('/').ifEmpty { "/" }
+        val isDirectory = source.isDirectory
+        require(source.isFile || isDirectory) { "Upload source does not exist: ${source.absolutePath}" }
+        suspend fun choose() = chooseTransferDestination(
+            target, target.substringAfterLast('/'), isDirectory,
+            sibling = { appendRemotePath(parent, it) },
+            exists = { path ->
+                transferShell(device, "if ${remotePathExists(path)}; then echo exists; fi").any { it.trim() == "exists" }
+            },
+            onConflict = onConflict
+        )
+
+        var selected = choose() ?: return null
+        val temporary = appendRemotePath(parent, ".afm-transfer-${UUID.randomUUID()}")
+        val staged = appendRemotePath(temporary, "incoming")
+        val backup = appendRemotePath(temporary, "original")
+        try {
+            transferShell(device, "mkdir -- ${shellQuote(temporary)}")
+            if (isDirectory) {
+                pushDirectoryWithProgress(source, staged) { _, completedBytes, totalBytes, _, _ ->
+                    onProgress.onProgress((completedBytes * 100 / totalBytes).toInt())
+                }
+            } else {
+                pushWithProgress(source.absolutePath, staged, onProgress).collect { }
+            }
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val path = shellQuote(selected.path)
+                val from = shellQuote(staged)
+                val saved = shellQuote(backup)
+                // Keep a saved original on the device if publication and rollback both fail.
+                val move = "mv -nT -- $from $path && ! ${remotePathExists(staged)}"
+                val script = if (selected.replace) {
+                    "if ${remotePathExists(selected.path)}; then mv -T -- $path $saved || exit 1; fi; " +
+                        "if $move; then echo committed; " +
+                        "else if ${remotePathExists(backup)}; then " +
+                        "mv -nT -- $saved $path; " +
+                        "if ${remotePathExists(backup)}; then echo ${shellQuote("Original kept at $backup")} >&2; fi; " +
+                        "fi; exit 1; fi"
+                } else {
+                    "if $move; then echo committed; " +
+                        "elif ${remotePathExists(selected.path)}; then echo conflict; else exit 1; fi"
+                }
+                val committed = withContext(NonCancellable) {
+                    val result = transferShell(device, script)
+                    if (result.any { it.trim() == "committed" }) {
+                        runCatching { transferShell(device, "rm -rf -- $saved") }
+                        true
+                    } else {
+                        check(result.any { it.trim() == "conflict" }) { "Could not publish ${selected.path}" }
+                        false
+                    }
+                }
+                if (committed) return selected.path
+                selected = choose() ?: return null
+            }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching {
+                    transferShell(device, "if ! ${remotePathExists(backup)}; then rm -rf -- ${shellQuote(temporary)}; fi")
+                }
+            }
+        }
+    }
+
+    private fun remotePathExists(path: String): String {
+        val quoted = shellQuote(path)
+        return "{ [ -e $quoted ] || [ -L $quoted ]; }"
+    }
+
+    private suspend fun transferShell(device: AdbDevice, script: String): List<String> =
+        adb.shell(device, "sh", "-c", shellQuote(script), throwOnError = true)
+
     suspend fun pushDirectoryWithProgress(
         originDir: File,
         destinationPath: String,
@@ -226,16 +372,34 @@ class AdbFileOperations(
     ) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
         val safeDestRoot = absoluteRemotePath(destinationPath)
-        val allFiles = withContext(Dispatchers.IO) {
-            originDir.walkTopDown().filter { it.isFile }.toList()
+        val entries = withContext(Dispatchers.IO) {
+            originDir.walkTopDown().onFail { _, error -> throw error }.toList()
         }
+        val allFiles = entries.filter { it.isFile }
         val totalFiles = allFiles.size.coerceAtLeast(1)
         val totalBytes = allFiles.sumOf { it.length() }.coerceAtLeast(1L)
+        if (allFiles.size in 24..20_000 && totalBytes <= 256L * 1024 * 1024 &&
+            adb.shell(device, "command", "-v", "unzip", throwOnError = false).any { it.trim().endsWith("/unzip") }
+        ) {
+            pushDirectoryArchive(device, originDir, entries, safeDestRoot) { percent ->
+                onProgress(originDir.name, totalBytes * percent / 100, totalBytes,
+                    if (percent == 100) allFiles.size else 0, allFiles.size)
+            }
+            return
+        }
         val createdDirs = mutableSetOf<String>()
         var completedBytes = 0L
 
         adb.shell(device, "mkdir", "-p", "--", shellQuote(safeDestRoot), throwOnError = true)
         createdDirs += safeDestRoot
+
+        for (directory in entries.filter { it != originDir && it.isDirectory }) {
+            currentCoroutineContext().ensureActive()
+            val relative = originDir.toPath().relativize(directory.toPath()).toString().replace(File.separatorChar, '/')
+            val target = appendRemotePath(safeDestRoot, relative)
+            adb.shell(device, "mkdir", "-p", "--", shellQuote(target), throwOnError = true)
+            createdDirs += target
+        }
 
         allFiles.forEachIndexed { index, file ->
             currentCoroutineContext().ensureActive()
@@ -265,6 +429,42 @@ class AdbFileOperations(
             }
             completedBytes += fileSize
             onProgress(file.name, completedBytes, totalBytes, index + 1, totalFiles)
+        }
+    }
+
+    private suspend fun pushDirectoryArchive(
+        device: AdbDevice,
+        origin: File,
+        entries: List<File>,
+        destination: String,
+        onProgress: (Int) -> Unit
+    ) {
+        val archive = withContext(Dispatchers.IO) { Files.createTempFile("afm-directory-", ".zip").toFile() }
+        val remoteArchive = "$REMOTE_STAGE_DIRECTORY/afm-directory-${UUID.randomUUID()}.zip"
+        try {
+            withContext(Dispatchers.IO) {
+                ZipOutputStream(archive.outputStream().buffered()).use { zip ->
+                    zip.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+                    for (entry in entries) {
+                        currentCoroutineContext().ensureActive()
+                        if (entry == origin) continue
+                        val path = origin.toPath().relativize(entry.toPath()).toString().replace(File.separatorChar, '/')
+                        val directory = entry.isDirectory
+                        zip.putNextEntry(ZipEntry(if (directory) "$path/" else path).apply { time = entry.lastModified() })
+                        if (!directory) entry.inputStream().use { input -> input.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+            }
+            adb.pushWithProgress(device, archive.absolutePath, remoteArchive) { onProgress(it.coerceIn(0, 99)) }.collect { }
+            val target = shellQuote(destination)
+            transferShell(device, "mkdir -p -- $target && unzip -oq ${shellQuote(remoteArchive)} -d $target")
+            onProgress(100)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                archive.delete()
+                runCatching { adb.shell(device, "rm", "-f", "--", shellQuote(remoteArchive), throwOnError = false) }
+            }
         }
     }
 
@@ -350,19 +550,11 @@ class AdbFileOperations(
         ensureParentDir: Boolean = true,
         emitOutput: suspend (String) -> Unit = {}
     ) {
-        val localStage = withContext(Dispatchers.IO) {
-            val stage = stagingFileFactory()
-            try {
-                source.copyTo(stage, overwrite = true)
-                stage
-            } catch (e: Exception) {
-                stage.delete()
-                throw e
-            }
-        }
+        val localStage = stagingFileFactory()
         val remoteStage = "$REMOTE_STAGE_DIRECTORY/$REMOTE_STAGE_PREFIX${UUID.randomUUID()}"
 
         try {
+            withContext(Dispatchers.IO) { source.copyTo(localStage, overwrite = true) }
             if (progressCallback == null) {
                 adb.push(device, localStage.absolutePath, remoteStage, throwOnError = true)
             } else {
@@ -490,140 +682,97 @@ class AdbFileOperations(
             )
         val apkSize = adb.shell(device, "stat", "-c", "%s", shellQuote(apkPath), throwOnError = false)
             .firstOrNull()?.trim()?.toLongOrNull() ?: 0L
-        val iconCacheFile = File(appIconCacheDir(), "$packageName.png")
+        val currentUser = adb.shell(device, "am", "get-current-user", throwOnError = false)
+            .firstNotNullOfOrNull { it.trim().toIntOrNull() } ?: 0
+        val packageLine = adb.shell(
+            device, "pm", "list", "packages", "--show-versioncode", "-i", "--user", currentUser.toString(),
+            shellQuote(packageName), throwOnError = false
+        ).firstOrNull { it.substringBefore(' ').trim() == "package:$packageName" }.orEmpty()
+        val versionCode = Regex("""versionCode:(\d+)""").find(packageLine)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val installer = Regex("""installer=(\S+)""").find(packageLine)?.groupValues?.get(1)?.takeUnless { it == "null" }
+        val cacheKey = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$packageName:$versionCode:$apkPath".toByteArray()).joinToString("") { "%02x".format(it) }
+        val iconCacheFile = File(appIconCacheDir(), "$cacheKey.png")
         val cachedIcon = withContext(Dispatchers.IO) {
-            if (includeIcon && iconCacheFile.isFile) iconCacheFile.readBytes() else null
+            if (includeIcon && versionCode > 0L) runCatching { iconCacheFile.readBytes() }.getOrNull() else null
         }
-
-        val token = UUID.randomUUID().toString()
-        val remoteDirectory = "$REMOTE_APP_METADATA_DIRECTORY/$token"
-        val remoteArchive = "$REMOTE_APP_METADATA_DIRECTORY/$token.tar.gz"
-        val localRoot = withContext(Dispatchers.IO) { Files.createTempDirectory("afm-app-meta-").toFile() }
-        val localArchive = File(localRoot, "metadata.tar.gz")
-        val extractedDirectory = File(localRoot, "contents")
-        val metadataApk = File(localRoot, "metadata.apk")
-
+        val metadataApk = withContext(Dispatchers.IO) { Files.createTempFile("afm-app-meta-", ".apk").toFile() }
+        val fallback = AppInfo(
+            packageName = packageName,
+            detailsLoaded = includeIcon,
+            isSystemApp = isSystemApp,
+            isEnabled = isEnabled,
+            apkSizeBytes = apkSize,
+            apkPath = apkPath,
+            versionCode = versionCode,
+            installSource = installer,
+            iconData = cachedIcon
+        )
         return try {
-            extractAppMetadataOnDevice(
-                device = device,
-                apkPath = apkPath,
-                remoteDirectory = remoteDirectory,
-                remoteArchive = remoteArchive,
-                entries = listOf("AndroidManifest.xml", "resources.arsc")
-            )
-            adb.pull(device, remoteArchive, localArchive.absolutePath, throwOnError = true)
-            extractTarArchive(localArchive, extractedDirectory)
-            createMetadataApk(extractedDirectory, metadataApk)
-
-            val initialMetadata = readApkMetadata(
-                apkFile = metadataApk,
-                packageName = packageName,
-                includeIcon = false,
-                apkPath = apkPath,
-                apkSizeBytes = apkSize,
-                isSystemApp = isSystemApp,
-                isEnabled = isEnabled
-            )
-            if (!includeIcon) return initialMetadata
-            if (cachedIcon != null) {
-                return initialMetadata.copy(iconData = cachedIcon, detailsLoaded = true)
+            if (includeIcon && cachedIcon == null) {
+                // A single pull preserves all resource paths used by adaptive and density-specific icons.
+                adb.pull(device, apkPath, metadataApk.absolutePath, throwOnError = true)
+            } else {
+                extractApkManifestAndResources(device, apkPath, metadataApk)
             }
-            val iconPaths = ApkFile(metadataApk).use { apk ->
-                apk.preferredLocale = Locale.getDefault()
-                apk.iconPaths.map { it.path }.filter { it.isNotBlank() }.distinct()
-            }
-            if (iconPaths.isEmpty()) return initialMetadata.copy(detailsLoaded = true)
-
-            extractAppMetadataOnDevice(
-                device = device,
-                apkPath = apkPath,
-                remoteDirectory = remoteDirectory,
-                remoteArchive = remoteArchive,
-                entries = iconPaths
-            )
-            adb.pull(device, remoteArchive, localArchive.absolutePath, throwOnError = true)
-            extractTarArchive(localArchive, extractedDirectory)
-            createMetadataApk(extractedDirectory, metadataApk)
             val resolved = readApkMetadata(
-                apkFile = metadataApk,
-                packageName = packageName,
-                includeIcon = true,
-                apkPath = apkPath,
-                apkSizeBytes = apkSize,
-                isSystemApp = isSystemApp,
-                isEnabled = isEnabled
-            ).copy(detailsLoaded = true)
-            if (resolved.iconData != null) {
+                metadataApk, packageName, includeIcon && cachedIcon == null, apkPath, apkSize, isSystemApp, isEnabled
+            ).let {
+                it.copy(
+                    detailsLoaded = includeIcon,
+                    versionCode = it.versionCode.takeIf { code -> code > 0L } ?: versionCode,
+                    installSource = installer,
+                    iconData = cachedIcon ?: it.iconData
+                )
+            }
+            val icon = resolved.iconData
+            if (versionCode > 0L && cachedIcon == null && icon != null) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        iconCacheFile.parentFile?.mkdirs()
-                        iconCacheFile.writeBytes(resolved.iconData)
+                        iconCacheFile.parentFile.mkdirs()
+                        val staging = Files.createTempFile(iconCacheFile.parentFile.toPath(), "icon-", ".tmp")
+                        try {
+                            Files.write(staging, icon)
+                            Files.move(staging, iconCacheFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        } finally {
+                            Files.deleteIfExists(staging)
+                        }
                     }
                 }
             }
             resolved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            AppInfo(
-                packageName = packageName,
-                detailsLoaded = includeIcon,
-                isSystemApp = isSystemApp,
-                isEnabled = isEnabled,
-                apkSizeBytes = apkSize,
-                apkPath = apkPath
-            )
+            fallback
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) {
-                localRoot.deleteRecursively()
-                runCatching {
-                    adb.shell(
-                        device,
-                        "rm", "-rf", "--", shellQuote(remoteDirectory), shellQuote(remoteArchive),
-                        throwOnError = false
-                    )
-                }
+            withContext(NonCancellable + Dispatchers.IO) { metadataApk.delete() }
+        }
+    }
+
+    private suspend fun extractApkManifestAndResources(device: AdbDevice, apkPath: String, destination: File) {
+        val entries = listOf("AndroidManifest.xml", "resources.arsc")
+        val script = entries.joinToString("; ") { entry ->
+            "echo AFM-APK:$entry; unzip -p ${shellQuote(apkPath)} $entry 2>/dev/null | base64"
+        }
+        val output = runElevated(device, script, RemoteAccessMode.STANDARD, "", throwOnError = true, quiet = true)
+        val contents = linkedMapOf<String, StringBuilder>()
+        var currentEntry: StringBuilder? = null
+        for (line in output) {
+            if (line.startsWith("AFM-APK:")) {
+                val name = line.removePrefix("AFM-APK:")
+                currentEntry = if (name in entries) contents.getOrPut(name) { StringBuilder() } else null
+            } else {
+                currentEntry?.append(line.trim())
             }
         }
-    }
-
-    private suspend fun extractAppMetadataOnDevice(
-        device: AdbDevice,
-        apkPath: String,
-        remoteDirectory: String,
-        remoteArchive: String,
-        entries: List<String>
-    ) {
-        val args = buildList {
-            addAll(listOf("mkdir", "-p", shellQuote(remoteDirectory), ";"))
-            addAll(listOf("unzip", "-o", shellQuote(apkPath)))
-            entries.forEach { add(shellQuote(it)) }
-            addAll(listOf("-d", shellQuote(remoteDirectory), ">/dev/null", "2>&1", ";"))
-            addAll(
-                listOf(
-                    "tar", "czf", shellQuote(remoteArchive),
-                    "-C", shellQuote(remoteDirectory), "."
-                )
-            )
-        }
-        adb.shell(device, *args.toTypedArray(), throwOnError = true)
-    }
-
-    private suspend fun extractTarArchive(archive: File, destination: File) = withContext(Dispatchers.IO) {
-        destination.mkdirs()
-        val process = ProcessBuilder(
-            "tar", "xzf", archive.absolutePath,
-            "-C", destination.absolutePath
-        ).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        check(process.waitFor() == 0) { "Unable to extract app metadata: $output" }
-    }
-
-    private suspend fun createMetadataApk(source: File, destination: File) = withContext(Dispatchers.IO) {
-        ZipOutputStream(destination.outputStream().buffered()).use { zip ->
-            Files.walk(source.toPath()).use { paths ->
-                paths.filter { Files.isRegularFile(it) }.forEach { path ->
-                    val name = source.toPath().relativize(path).toString().replace(File.separatorChar, '/')
+        require(contents["AndroidManifest.xml"]?.isNotEmpty() == true) { "APK manifest is unavailable" }
+        withContext(Dispatchers.IO) {
+            ZipOutputStream(destination.outputStream().buffered()).use { zip ->
+                for ((name, encoded) in contents) {
+                    if (encoded.isEmpty()) continue
                     zip.putNextEntry(ZipEntry(name))
-                    Files.copy(path, zip)
+                    zip.write(java.util.Base64.getDecoder().decode(encoded.toString()))
                     zip.closeEntry()
                 }
             }
@@ -667,7 +816,8 @@ class AdbFileOperations(
                 apkSizeBytes = apkSizeBytes,
                 apkPath = apkPath,
                 minSdkVersion = meta?.minSdkVersion.orEmpty(),
-                targetSdkVersion = meta?.targetSdkVersion.orEmpty()
+                targetSdkVersion = meta?.targetSdkVersion.orEmpty(),
+                requestedPermissions = meta?.usesPermissions?.distinct()?.sorted()
             )
         }
     }
@@ -699,17 +849,28 @@ class AdbFileOperations(
             }
         }
 
+        require(ext in setOf("apks", "xapk")) { "Unsupported APK package: ${localFile.name}" }
         // Split APK (.apks / .xapk) via pm install-create / install-write / install-commit
         val tempDir = withContext(Dispatchers.IO) { Files.createTempDirectory("afm-split-").toFile() }
         val remoteFiles = mutableListOf<String>()
         var sessionId: String? = null
         try {
+            val abis = adb.shellQuiet(device, "getprop", "ro.product.cpu.abilist")
+                .firstOrNull().orEmpty().split(',').filter(String::isNotBlank)
+            val density = adb.shellQuiet(device, "wm", "density").asReversed()
+                .firstNotNullOfOrNull { it.substringAfter(':', "").trim().toIntOrNull() }
+            val language = adb.shellQuiet(device, "getprop", "persist.sys.locale").firstOrNull()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: adb.shellQuiet(device, "getprop", "ro.product.locale").firstOrNull()?.trim().orEmpty()
             val extractedApks = withContext(Dispatchers.IO) {
                 val list = mutableListOf<File>()
                 java.util.zip.ZipFile(localFile).use { zip ->
-                    zip.entries().asSequence()
+                    val entries = zip.entries().asSequence()
                         .filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
-                        .forEachIndexed { idx, entry ->
+                        .associateBy { it.name }
+                    utils.selectApkBundleEntries(entries.keys.toList(), abis, density, language)
+                        .forEachIndexed { idx, name ->
+                            val entry = entries.getValue(name)
                             val outFile = File(tempDir, "split_$idx.apk")
                             zip.getInputStream(entry).use { input ->
                                 outFile.outputStream().use { output -> input.copyTo(output) }
@@ -971,6 +1132,17 @@ class AdbFileOperations(
         return adb.logcatFlow(device)
     }
 
+    suspend fun logcatProcesses(): Map<String, String> {
+        val device = currentDeviceProvider() ?: return emptyMap()
+        return adb.shellQuiet(device, "ps", "-A", "-o", "PID,ARGS", throwOnError = false)
+            .mapNotNull { line ->
+                val fields = line.trim().split(Regex("\\s+"), limit = 2)
+                val pid = fields.firstOrNull()?.takeIf { it.toLongOrNull() != null }
+                val process = fields.getOrNull(1)?.substringBefore(' ')
+                if (pid != null && !process.isNullOrBlank()) pid to process else null
+            }.toMap()
+    }
+
     suspend fun clearLogcat() {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
         adb.shell(device, "logcat", "-c", throwOnError = false)
@@ -978,33 +1150,69 @@ class AdbFileOperations(
 
     suspend fun readClipboardAttempt(): String? {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val cmdResult = adb.shell(device, "cmd", "clipboard", "get", throwOnError = false)
-            .joinToString("\n").trim()
-        if (cmdResult.isNotEmpty() && !cmdResult.contains("Unknown", ignoreCase = true) &&
-            !cmdResult.contains("Error", ignoreCase = true) &&
-            !cmdResult.contains("SecurityException", ignoreCase = true) &&
-            !cmdResult.contains("No shell", ignoreCase = true)
-        ) {
-            return cmdResult
+        val strings = model.StringsManager.strings.value
+        val user = adb.shell(device, "am", "get-current-user", throwOnError = true)
+            .firstNotNullOfOrNull { it.trim().toIntOrNull() }?.toString() ?: "0"
+        val request = UUID.randomUUID().toString().replace("-", "")
+        val responseFile = "cache/$request"
+        val installed = adb.shell(device, "pm", "path", "--user", user, CLIPBOARD_READER_PACKAGE, throwOnError = false)
+            .any { it.startsWith("package:") }
+        if (!installed) {
+            val local = withContext(Dispatchers.IO) { Files.createTempFile("afm-clipboard-reader-", ".apk").toFile() }
+            try {
+                withContext(Dispatchers.IO) { local.writeBytes(loadClipboardReader()) }
+                installLocalPackage(local)
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { local.delete() }
+            }
         }
-        return null
-    }
-
-    suspend fun startScreenRecord(remotePath: String) {
-        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "screenrecord", "--time-limit", "180", shellQuote(remotePath), throwOnError = false)
-    }
-
-    suspend fun stopScreenRecordAndPull(remotePath: String, destinationPath: String) {
-        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "pkill", "-INT", "screenrecord", throwOnError = false)
-        kotlinx.coroutines.delay(900)
+        val runAs = arrayOf("run-as", CLIPBOARD_READER_PACKAGE, "--user", user)
         try {
-            withContext(Dispatchers.IO) { File(destinationPath).parentFile?.mkdirs() }
-            adb.pull(device, remotePath, destinationPath, throwOnError = true)
+            adb.shell(
+                device, "am", "start", "--user", user, "-n", "$CLIPBOARD_READER_PACKAGE/.ReadClipboardActivity",
+                "--es", "request", request, throwOnError = true
+            ).firstOrNull { it.contains("Error", ignoreCase = true) }?.let { error(it) }
+            val response = kotlinx.coroutines.withTimeoutOrNull(50_000) {
+                var output: String
+                do {
+                    output = adb.shellQuiet(device, *runAs, "cat", responseFile, throwOnError = false).firstOrNull().orEmpty()
+                    if (output.startsWith("run-as:")) error(output)
+                    if (output.startsWith("OK:") || output in CLIPBOARD_READER_RESULTS) break
+                    kotlinx.coroutines.delay(350)
+                } while (true)
+                output
+            } ?: error(strings.clipboardReadTimeout)
+            return when (response) {
+                "CANCELLED" -> null
+                "UNAVAILABLE" -> error(strings.clipboardReadUnavailable)
+                "TOO_LARGE" -> error(strings.clipboardTextTooLarge)
+                else -> java.util.Base64.getDecoder().decode(response.removePrefix("OK:")).toString(Charsets.UTF_8)
+            }
         } finally {
-            runCatching { adb.shell(device, "rm", "-f", "--", shellQuote(remotePath), throwOnError = false) }
+            withContext(NonCancellable) {
+                runCatching { adb.shell(device, "am", "force-stop", "--user", user, CLIPBOARD_READER_PACKAGE, throwOnError = false) }
+                runCatching { adb.shell(device, *runAs, "rm", "-f", responseFile, throwOnError = false) }
+            }
         }
+    }
+
+    suspend fun startScreenRecord(remotePath: String): Int {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val path = shellQuote(remotePath)
+        val output = transferShell(device, "screenrecord --time-limit 180 $path </dev/null >/dev/null 2>&1 & echo \$!")
+        return output.firstNotNullOfOrNull { it.trim().toIntOrNull() }?.takeIf { it > 1 }
+            ?: error(model.StringsManager.strings.value.screenRecordFailed)
+    }
+
+    suspend fun isScreenRecorderRunning(pid: Int, remotePath: String): Boolean {
+        val device = currentDeviceProvider() ?: return false
+        return adb.shell(device, "grep", "-aFq", "--", shellQuote(remotePath), "/proc/$pid/cmdline",
+            "&&", "echo", "recording", throwOnError = false).any { it.trim() == "recording" }
+    }
+
+    suspend fun requestScreenRecordStop(pid: Int, remotePath: String) {
+        val device = currentDeviceProvider() ?: return
+        if (isScreenRecorderRunning(pid, remotePath)) adb.shell(device, "kill", "-INT", pid.toString(), throwOnError = true)
     }
 
     /**
@@ -1054,9 +1262,15 @@ class AdbFileOperations(
     companion object {
         private const val LOCAL_STAGE_PREFIX = "afm_push_"
         private const val REMOTE_STAGE_DIRECTORY = "/data/local/tmp"
-        private const val REMOTE_APP_METADATA_DIRECTORY = "/data/local/tmp"
         private val APP_ICON_EXTENSIONS = setOf("png", "webp", "jpg", "jpeg")
         private const val REMOTE_STAGE_PREFIX = "adb-file-manager-"
+        private const val CLIPBOARD_READER_PACKAGE = "top.wkbin.filemanager.clipboard"
+        private val CLIPBOARD_READER_RESULTS = setOf("CANCELLED", "UNAVAILABLE", "TOO_LARGE")
+
+        @OptIn(ExperimentalResourceApi::class)
+        private suspend fun loadClipboardReader(): ByteArray =
+            java.util.Base64.getMimeDecoder().decode(Res.readBytes("files/android/clipboard-reader.apk.b64"))
+
         private const val CLIPBOARD_HELPER_CLASS = "top.wkbin.clipboard.ClipboardHelper"
         private const val CLIPBOARD_SUCCESS_MARKER = "CLIPBOARD_SET_OK"
 

@@ -70,10 +70,8 @@ import model.FileItem
 import model.RemoteAccessMode
 import model.SortType
 import model.StringsManager
-import model.copyDroppedFilesToDirectory
 import model.isLikelyWritableLocalDirectory
 import model.FileManagerLayoutPreferences
-import org.koin.compose.viewmodel.koinViewModel
 import view.components.ApkPreviewDialog
 import view.components.ArchivePreviewDialog
 import view.components.CreateDirectoryDialog
@@ -89,7 +87,6 @@ import view.components.LoadingView
 import view.components.LogcatDialog
 import view.components.ChangePermissionsDialog
 import view.components.RenameDialog
-import view.components.TransferQueueBar
 import view.components.PathNavigator
 import view.components.toast.ToastModel
 import view.components.toast.ToastUI
@@ -115,10 +112,10 @@ import javax.swing.JFileChooser
 
 @Composable
 fun FileManagerScreen(
+    remoteViewModel: FileManagerViewModel,
     settingsVersion: Int = 0,
     onOpenSettings: () -> Unit = {}
 ) {
-    val remoteViewModel = koinViewModel<FileManagerViewModel>(key = "remote-file-pane")
     var activePane by remember { mutableStateOf(FilePaneSide.LEFT) }
     var localDirectory by remember { mutableStateOf(File(System.getProperty("user.home"))) }
     var localRefreshVersion by remember { mutableStateOf(0) }
@@ -126,74 +123,53 @@ fun FileManagerScreen(
         mutableStateOf(FileManagerLayoutPreferences.isLocalPaneCollapsed())
     }
     val strings by StringsManager.strings.collectAsState()
-    val transferTasks by remoteViewModel.transferTasks.collectAsState()
-    val transferQueueExpanded by remoteViewModel.transferQueueExpanded.collectAsState()
-
-    LaunchedEffect(remoteViewModel) {
-        val initialRemote = AppSettings.lastRemoteDir.trim().removePrefix("/").ifEmpty { "storage/emulated/0" }
-        remoteViewModel.dispatch(FileManagerIntent.ResetDirectory(initialRemote))
-    }
-
     LaunchedEffect(settingsVersion) {
         if (settingsVersion > 0) {
             remoteViewModel.reloadPreferences()
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(modifier = Modifier.weight(1f).fillMaxWidth().padding(6.dp)) {
-            val localPaneModifier = if (localPaneCollapsed) {
-                Modifier.width(48.dp).fillMaxHeight()
-            } else {
-                Modifier.weight(1f).fillMaxSize()
-            }
-            LocalFilePane(
-                isActive = activePane == FilePaneSide.LEFT,
-                onActivate = { activePane = FilePaneSide.LEFT },
-                onPathChanged = { localDirectory = it },
-                onCopyToRemote = { files ->
-                    remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
-                },
-                onDropFromRemote = { files, destination ->
-                    copyDroppedFilesToDirectory(files, destination)
-                    localRefreshVersion++
-                },
-                refreshVersion = localRefreshVersion,
-                collapsed = localPaneCollapsed,
-                onCollapsedChange = { collapsed ->
-                    localPaneCollapsed = collapsed
-                    FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
-                },
-                settingsVersion = settingsVersion,
-                onInstallLocalApk = { apkFile ->
-                    remoteViewModel.dispatch(FileManagerIntent.InspectLocalApk(apkFile))
-                },
-                modifier = localPaneModifier
-            )
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
-                thickness = 1.dp,
-                color = FluentTheme.colors.stroke.divider.default
-            )
-            FileManagerPane(
-                viewModel = remoteViewModel,
-                paneTitle = strings.panelRight,
-                localDirectory = localDirectory,
-                isActive = activePane == FilePaneSide.RIGHT,
-                onActivate = { activePane = FilePaneSide.RIGHT },
-                onLocalFilesChanged = { localRefreshVersion++ },
-                onOpenSettings = onOpenSettings,
-                modifier = Modifier.weight(1f).fillMaxSize()
-            )
+    Row(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+        val localPaneModifier = if (localPaneCollapsed) {
+            Modifier.width(48.dp).fillMaxHeight()
+        } else {
+            Modifier.weight(1f).fillMaxSize()
         }
-
-        TransferQueueBar(
-            tasks = transferTasks,
-            expanded = transferQueueExpanded,
-            onToggleExpand = { remoteViewModel.dispatch(FileManagerIntent.ToggleTransferQueueExpanded) },
-            onCancelTask = { remoteViewModel.dispatch(FileManagerIntent.CancelTransferTask(it)) },
-            onRetryTask = { remoteViewModel.dispatch(FileManagerIntent.RetryTransferTask(it)) },
-            onClearFinished = { remoteViewModel.dispatch(FileManagerIntent.ClearFinishedTransfers) }
+        LocalFilePane(
+            isActive = activePane == FilePaneSide.LEFT,
+            onActivate = { activePane = FilePaneSide.LEFT },
+            onPathChanged = { localDirectory = it },
+            onCopyToRemote = { files ->
+                remoteViewModel.dispatch(FileManagerIntent.ImportFiles(files))
+            },
+            onDropFromRemote = remoteViewModel::dropRemoteFile,
+            onDropLocalFiles = remoteViewModel::copyDroppedLocalFiles,
+            refreshVersion = localRefreshVersion,
+            collapsed = localPaneCollapsed,
+            onCollapsedChange = { collapsed ->
+                localPaneCollapsed = collapsed
+                FileManagerLayoutPreferences.setLocalPaneCollapsed(collapsed)
+            },
+            settingsVersion = settingsVersion,
+            onInstallLocalApk = { apkFile ->
+                remoteViewModel.dispatch(FileManagerIntent.InspectLocalApk(apkFile))
+            },
+            modifier = localPaneModifier
+        )
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+            thickness = 1.dp,
+            color = FluentTheme.colors.stroke.divider.default
+        )
+        FileManagerPane(
+            viewModel = remoteViewModel,
+            paneTitle = strings.panelRight,
+            localDirectory = localDirectory,
+            isActive = activePane == FilePaneSide.RIGHT,
+            onActivate = { activePane = FilePaneSide.RIGHT },
+            onLocalFilesChanged = { localRefreshVersion++ },
+            onOpenSettings = onOpenSettings,
+            modifier = Modifier.weight(1f).fillMaxSize()
         )
     }
 }
@@ -413,7 +389,8 @@ private fun FileManagerPane(
                         onActivate()
                         viewModel.dispatch(FileManagerIntent.ResetDirectory(path))
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    suggestPaths = viewModel::suggestDirectories
                 )
 
                 Box {
@@ -697,8 +674,8 @@ private fun FileManagerPane(
         onDismiss = { 
             viewModel.dispatch(FileManagerIntent.DismissAddBookmarkDialog) 
         },
-        onConfirm = { name ->
-            viewModel.dispatch(FileManagerIntent.AddBookmark(name))
+        onConfirm = { name, deviceOnly ->
+            viewModel.dispatch(FileManagerIntent.AddBookmark(name, deviceOnly))
         }
     )
 
@@ -831,6 +808,7 @@ private fun FileManagerPane(
     LogcatDialog(
         visible = state.showLogcatDialog,
         logcatFlowProvider = { viewModel.logcatFlow() },
+        loadProcesses = viewModel::logcatProcesses,
         onClearDeviceLogcat = { viewModel.clearLogcat() },
         onExportSuccess = { path ->
             onLocalFilesChanged()
@@ -894,10 +872,11 @@ private fun AddBookmarkDialog(
     visible: Boolean,
     currentPath: String,
     onDismiss: () -> Unit,
-    onConfirm: (name: String) -> Unit
+    onConfirm: (name: String, deviceOnly: Boolean) -> Unit
 ) {
     if (!visible) return
     val strings by StringsManager.strings.collectAsState()
+    var deviceOnly by remember { mutableStateOf(false) }
     var bookmarkName by remember { 
         mutableStateOf(
             if (currentPath == "/") strings.navRoot
@@ -928,11 +907,14 @@ private fun AddBookmarkDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                TextButton(onClick = { deviceOnly = !deviceOnly }) {
+                    Text(if (deviceOnly) strings.bookmarkDeviceScope else strings.bookmarkGlobalScope)
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(bookmarkName) },
+                onClick = { onConfirm(bookmarkName, deviceOnly) },
                 enabled = bookmarkName.isNotBlank()
             ) {
                 Text(strings.bookmarkConfirm)
@@ -1128,7 +1110,7 @@ private fun FileToolBar(
                         } else {
                             bookmarks.forEach { bookmark ->
                                 DropdownMenuItem(
-                                    text = { Text(bookmark.name) },
+                                    text = { Text(if (bookmark.deviceId == null) bookmark.name else "${bookmark.name} · ${strings.bookmarkDeviceScope}") },
                                     onClick = {
                                         onNavigateToBookmarkClick(bookmark)
                                     },
@@ -1227,28 +1209,28 @@ private fun FileToolBar(
                 ToolbarButton(
                     onClick = onDeviceInfoClick,
                     icon = Icons.Regular.Info,
-                    text = "Info",
+                    text = strings.toolbarDeviceInfo,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
                 ToolbarButton(
                     onClick = onMirrorClick,
                     icon = Icons.Regular.Cast,
-                    text = "Mirror",
+                    text = strings.toolbarMirror,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
                 ToolbarButton(
                     onClick = onAppsClick,
                     icon = Icons.Regular.Apps,
-                    text = "Apps",
+                    text = strings.toolbarApps,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
                 ToolbarButton(
                     onClick = onScreenshotClick,
                     icon = Icons.Regular.Camera,
-                    text = "Shot",
+                    text = strings.toolbarScreenshot,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
@@ -1269,7 +1251,7 @@ private fun FileToolBar(
                 ToolbarButton(
                     onClick = onClipboardClick,
                     icon = Icons.Regular.ClipboardPaste,
-                    text = "Clip",
+                    text = strings.toolbarClipboard,
                     tint = FluentTheme.colors.text.accent.primary,
                     compact = compact
                 )
@@ -1331,6 +1313,7 @@ private fun FileListView(
         is LoadState.Success -> {
             val data = (state.files as LoadState.Success<FileItem>).data
             val listState = rememberLazyListState()
+            val preparedDragFiles by viewModel.preparedDragFiles.collectAsState()
 
             LaunchedEffect(state.highlightedFileName, data) {
                 val target = state.highlightedFileName
@@ -1374,10 +1357,8 @@ private fun FileListView(
                             copyIcon = Icons.Regular.ArrowLeft,
                             showDragHandle = true,
                             dragHandleModifier = Modifier.adbDndSource(
-                                selectedFile = "/${viewModel.directoryList.joinToString("/")}/${file.fileName}",
-                                onRequestExport = { destinationPath ->
-                                    viewModel.exportFileSync(file.fileName, destinationPath)
-                                }
+                                captureSource = { viewModel.captureRemoteFile(file) },
+                                preparedFile = { preparedDragFiles[it] }
                             ),
                             copyEnabled = localDirectoryWritable,
                             moveEnabled = localDirectoryWritable,
@@ -1420,6 +1401,7 @@ private fun FileListView(
                                     )
                                 )
                             },
+                            onPrepareExternalDrag = { viewModel.prepareExternalDrag(file) },
                             onPreviewArchive = {
                                 viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
                             },
@@ -1479,7 +1461,7 @@ private fun FileListView(
 
 private fun chooseExportDirectory(): String? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Select Export Directory"
+        dialogTitle = StringsManager.strings.value.selectExportDirectory
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
         currentDirectory = AppSettings.getExportDirectory()

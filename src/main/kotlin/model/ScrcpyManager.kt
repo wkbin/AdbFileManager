@@ -144,7 +144,7 @@ object ScrcpyManager {
         val staging = File(root, ".${status.version}-${System.nanoTime()}.staging")
 
         try {
-            onStatusText("正在连接 GitHub…")
+            onStatusText(StringsManager.strings.value.scrcpyConnecting)
             val request = Request.Builder()
                 .url(status.downloadUrl)
                 .header("User-Agent", "AdbFileManager")
@@ -156,7 +156,7 @@ object ScrcpyManager {
                 val body = response.body
                 val totalBytes = body.contentLength().takeIf { it > 0 } ?: status.downloadSizeBytes
                 var downloadedBytes = 0L
-                onStatusText("正在下载 scrcpy v${status.version}…")
+                onStatusText("${StringsManager.strings.value.scrcpyDownloading} v${status.version}…")
                 body.byteStream().use { input ->
                     FileOutputStream(archive).use { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -174,7 +174,7 @@ object ScrcpyManager {
                 }
             }
 
-            onStatusText("正在解压…")
+            onStatusText(StringsManager.strings.value.scrcpyExtracting)
             staging.mkdirs()
             extractArchive(archive, staging)
             val executable = findExecutable(staging, currentPlatform())
@@ -205,7 +205,7 @@ object ScrcpyManager {
         onStatusText: (String) -> Unit = {}
     ): String {
         if (!forceDownload) findCachedExecutable()?.let { return it }
-        onStatusText("正在检查 scrcpy 最新版本…")
+        onStatusText(StringsManager.strings.value.scrcpyChecking)
         val status = checkStatus(forceDownload)
         return status.executablePath
             ?: downloadAndExtract(status, onProgress, onStatusText)

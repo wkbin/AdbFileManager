@@ -61,6 +61,7 @@ fun TerminalPanel(session: AdbShellSession) {
     val textColor = colors.text.text.primary
     val darkTheme = colors.darkMode
     val scrollState = rememberScrollState()
+    val renderer = remember(session, textColor, darkTheme) { view.components.TerminalOutputRenderer(textColor, darkTheme) }
     val focusRequester = remember { FocusRequester() }
     val coroutineScope = rememberCoroutineScope()
     var command by remember { mutableStateOf("") }
@@ -169,8 +170,8 @@ fun TerminalPanel(session: AdbShellSession) {
                 scrollState = scrollState
             ) {
                 SelectionContainer {
-                    val annotatedOutput = remember(state.output, textColor, darkTheme) {
-                        view.components.AnsiTextParser.parse(state.output, defaultColor = textColor, darkTheme = darkTheme)
+                    val annotatedOutput = remember(state.output, state.outputOffset, state.outputGeneration, renderer) {
+                        renderer.render(state.output, state.outputOffset, state.outputGeneration)
                     }
                     Text(
                         text = annotatedOutput,

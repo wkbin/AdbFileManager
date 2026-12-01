@@ -139,7 +139,7 @@ fun ApkPreviewDialog(
                         )
                         ApkMetaRow(strings.fileName, "${apkInfo.fileName} (${formatBytes(apkInfo.sizeBytes)})")
                         if (apkInfo.splitEntries.isNotEmpty()) {
-                            ApkMetaRow("Split APKs", "${apkInfo.splitEntries.size} 个分包")
+                            ApkMetaRow(strings.apkSplitEntries, apkInfo.splitEntries.size.toString())
                         }
                     }
                 }
@@ -151,7 +151,15 @@ fun ApkPreviewDialog(
                 )
                 Spacer(Modifier.height(6.dp))
 
-                if (apkInfo.permissions.isEmpty()) {
+                val baseline = apkInfo.installedPermissions
+                val added = baseline?.let { apkInfo.permissions - it.toSet() }.orEmpty()
+                val removed = baseline?.let { it - apkInfo.permissions.toSet() }.orEmpty()
+                if (baseline != null) {
+                    Text("${strings.apkPermissionsAdded} ${added.size}   ·   ${strings.apkPermissionsRemoved} ${removed.size}",
+                        style = FluentTheme.typography.caption)
+                }
+
+                if (apkInfo.permissions.isEmpty() && removed.isEmpty()) {
                     Text(
                         text = "-",
                         style = FluentTheme.typography.caption,
@@ -162,9 +170,13 @@ fun ApkPreviewDialog(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 220.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(apkInfo.permissions) { perm ->
+                        items(apkInfo.permissions + removed) { perm ->
                             Text(
-                                text = perm,
+                                text = when (perm) {
+                                    in added -> "+ $perm"
+                                    in removed -> "− $perm"
+                                    else -> perm
+                                },
                                 style = FluentTheme.typography.caption,
                                 color = FluentTheme.colors.text.text.secondary
                             )

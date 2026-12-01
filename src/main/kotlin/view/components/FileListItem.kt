@@ -108,6 +108,7 @@ fun FileListItem(
     onPreviewArchive: (() -> Unit)? = null,
     onOpenWithSystem: (() -> Unit)? = null,
     onInspectApk: (() -> Unit)? = null,
+    onPrepareExternalDrag: (() -> Unit)? = null,
     onCopyWithinDevice: (() -> Unit)? = null,
     onMoveWithinDevice: (() -> Unit)? = null,
     selectionMode: Boolean = false,
@@ -450,6 +451,10 @@ fun FileListItem(
                         if (allowPermissionsAndDelete) DropdownMenuItem(
                             text = { Text(strings.changePermissions) },
                             onClick = { showMoreMenu = false; onChangePermissions() }
+                        )
+                        if (onPrepareExternalDrag != null) DropdownMenuItem(
+                            text = { Text(strings.prepareExternalDrag) },
+                            onClick = { showMoreMenu = false; onPrepareExternalDrag() }
                         )
                         if (allowDownload) DropdownMenuItem(
                             text = { Text(strings.fileDownload) },

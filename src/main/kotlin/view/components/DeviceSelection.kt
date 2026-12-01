@@ -10,13 +10,27 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import data.remote.adb.WirelessQrPairing
+import data.remote.adb.WirelessQrStage
+import kotlinx.coroutines.CancellationException
 import model.StringsManager
+import kotlin.math.floor
 
 /**
  * 设备连接向导
@@ -24,7 +38,8 @@ import model.StringsManager
 @Composable
 fun DeviceConnectionWizard(
     onRefresh: () -> Unit,
-    onPairAndConnectDevice: (ipAddress: String, port: String, pairingPort: String, pairingCode: String) -> Unit
+    onPairAndConnectDevice: (ipAddress: String, port: String, pairingPort: String, pairingCode: String) -> Unit,
+    onPairAndConnectWithQrCode: suspend (WirelessQrPairing, (WirelessQrStage) -> Unit) -> Unit
 ) {
     var showWizard by remember { mutableStateOf(false) }
     var showWirelessDialog by remember { mutableStateOf(false) }
@@ -161,70 +176,127 @@ fun DeviceConnectionWizard(
 
     // 无线连接对话框
     if (showWirelessDialog) {
+        var qrPairing by remember { mutableStateOf<WirelessQrPairing?>(null) }
+        val pairing = qrPairing
+        var stage by remember(pairing) { mutableStateOf(WirelessQrStage.WAITING_FOR_SCAN) }
+        var failed by remember(pairing) { mutableStateOf(false) }
+
+        if (pairing != null) {
+            LaunchedEffect(pairing) {
+                try {
+                    onPairAndConnectWithQrCode(pairing) { stage = it }
+                    showWirelessDialog = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = true
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showWirelessDialog = false },
             title = { Text(strings.deviceWirelessGuide) },
             text = {
-                Column {
-                    Text(strings.deviceWirelessGuideStep1())
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(strings.deviceWirelessGuideStep2())
-                    Text("   - Settings > System > Developer options")
-                    Text("   - Enable 'Wireless debugging'")
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(strings.deviceWirelessGuideStep3())
-                    Text("   - ${strings.deviceWirelessGuideStep4()}")
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row {
-                        OutlinedTextField(
-                            value = ipAddress,
-                            onValueChange = { ipAddress = it },
-                            singleLine = true,
-                            label = { Text(strings.deviceWirelessGuideIP) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedTextField(
-                            value = port,
-                            onValueChange = { port = it },
-                            singleLine = true,
-                            label = { Text(if (model.AppSettings.useKadbWireless) strings.deviceWirelessAutoPort else strings.deviceWirelessGuidePort) },
-                            modifier = Modifier.weight(1f)
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = pairing == null, onClick = { qrPairing = null }) {
+                            Text(strings.deviceWirelessManual)
+                        }
+                        FilterChip(selected = pairing != null, onClick = {
+                            if (pairing == null) qrPairing = WirelessQrPairing.create()
+                        }) {
+                            Text(strings.deviceWirelessQr)
+                        }
                     }
+                    Text(strings.deviceWirelessGuideStep1())
+                    if (pairing != null) {
+                        val status = if (failed) {
+                            when (stage) {
+                                WirelessQrStage.WAITING_FOR_SCAN -> strings.deviceWirelessQrScanFailed
+                                WirelessQrStage.PAIRING -> strings.deviceWirelessQrPairFailed
+                                WirelessQrStage.CONNECTING -> strings.deviceWirelessQrConnectFailed
+                            }
+                        } else {
+                            when (stage) {
+                                WirelessQrStage.WAITING_FOR_SCAN -> strings.deviceWirelessQrWaiting
+                                WirelessQrStage.PAIRING -> strings.deviceWirelessQrPairing
+                                WirelessQrStage.CONNECTING -> strings.deviceWirelessQrConnecting
+                            }
+                        }
+                        if (!failed) {
+                            Text(strings.deviceWirelessQrInstructions)
+                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                WirelessPairingQrCode(pairing, strings.deviceWirelessQr)
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        ) {
+                            if (!failed) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(status)
+                        }
+                    } else {
+                        Column {
+                            Text(strings.deviceWirelessGuideStep2())
+                            Text("   - Settings > System > Developer options")
+                            Text("   - Enable 'Wireless debugging'")
+                        }
+                        Column {
+                            Text(strings.deviceWirelessGuideStep3())
+                            Text("   - ${strings.deviceWirelessGuideStep4()}")
+                        }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = ipAddress,
+                                onValueChange = { ipAddress = it },
+                                singleLine = true,
+                                label = { Text(strings.deviceWirelessGuideIP) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = port,
+                                onValueChange = { port = it },
+                                singleLine = true,
+                                label = { Text(if (model.AppSettings.useKadbWireless) strings.deviceWirelessAutoPort else strings.deviceWirelessGuidePort) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                    Row {
-                        OutlinedTextField(
-                            value = pairingPort,
-                            onValueChange = { pairingPort = it },
-                            singleLine = true,
-                            label = { Text(strings.deviceWirelessGuidePairPort) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedTextField(
-                            value = pairingCode,
-                            onValueChange = { pairingCode = it },
-                            singleLine = true,
-                            label = { Text(strings.deviceWirelessGuidePairCode) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = pairingPort,
+                                onValueChange = { pairingPort = it },
+                                singleLine = true,
+                                label = { Text(strings.deviceWirelessGuidePairPort) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = pairingCode,
+                                onValueChange = { pairingCode = it },
+                                singleLine = true,
+                                label = { Text(strings.deviceWirelessGuidePairCode) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        onPairAndConnectDevice.invoke(ipAddress, port, pairingPort, pairingCode)
-                    },
-                    enabled = ipAddress.isNotEmpty()
-                ) {
-                    Text(strings.deviceConnect)
+                if (pairing == null) {
+                    Button(
+                        onClick = { onPairAndConnectDevice(ipAddress, port, pairingPort, pairingCode) },
+                        enabled = ipAddress.isNotEmpty()
+                    ) {
+                        Text(strings.deviceConnect)
+                    }
+                } else if (failed) {
+                    Button(onClick = { qrPairing = WirelessQrPairing.create() }) {
+                        Text(strings.deviceWirelessQrRetry)
+                    }
                 }
             },
             dismissButton = {
@@ -234,4 +306,22 @@ fun DeviceConnectionWizard(
             }
         )
     }
-} 
+}
+
+@Composable
+private fun WirelessPairingQrCode(pairing: WirelessQrPairing, description: String) {
+    val modules = remember(pairing) { QRCodeWriter().encode(pairing.payload, BarcodeFormat.QR_CODE, 0, 0) }
+    Canvas(Modifier.size(216.dp).semantics { contentDescription = description }) {
+        val moduleSize = floor(size.minDimension / modules.width)
+        val offset = floor((size.minDimension - moduleSize * modules.width) / 2)
+        val module = Size(moduleSize, moduleSize)
+        drawRect(Color.White)
+        for (y in 0 until modules.height) {
+            for (x in 0 until modules.width) {
+                if (modules[x, y]) {
+                    drawRect(Color.Black, Offset(offset + x * moduleSize, offset + y * moduleSize), module)
+                }
+            }
+        }
+    }
+}

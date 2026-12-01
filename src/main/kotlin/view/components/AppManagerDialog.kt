@@ -104,6 +104,7 @@ fun AppManagerDialog(
     var query by remember { mutableStateOf("") }
     var pendingUninstall by remember { mutableStateOf<AppInfo?>(null) }
     var pendingClearData by remember { mutableStateOf<AppInfo?>(null) }
+    var detailsPackage by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedPackages by remember(currentFilter) { mutableStateOf(emptySet<String>()) }
     var confirmBatchUninstall by remember { mutableStateOf(false) }
@@ -268,6 +269,7 @@ fun AppManagerDialog(
                                     }
                                 },
                                 onRequestDetails = { onRequestDetails(app.packageName) },
+                                onShowDetails = { detailsPackage = app.packageName },
                                 onLaunch = { onLaunch(app.packageName) },
                                 onForceStop = { onForceStop(app.packageName) },
                                 onClearData = { pendingClearData = app },
@@ -297,6 +299,31 @@ fun AppManagerDialog(
                 }
             }
         }
+    }
+
+    appList.firstOrNull { it.packageName == detailsPackage }?.let { app ->
+        AlertDialog(
+            onDismissRequest = { detailsPackage = null },
+            title = { Text(app.label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(app.packageName)
+                    Text("${strings.apkVersion} · ${app.versionName.ifEmpty { "–" }} (${app.versionCode.takeIf { it > 0 } ?: "–"})")
+                    Text("${strings.appManagerApkSize} · ${formatBytes(app.apkSizeBytes)}")
+                    Text("${strings.appManagerInstallSource} · ${app.installSource ?: strings.appManagerUnknown}")
+                    Text(strings.apkPermissions, style = FluentTheme.typography.bodyStrong)
+                    val permissions = app.requestedPermissions
+                    if (permissions.isNullOrEmpty()) {
+                        Text(if (permissions == null) strings.appManagerUnknown else "–")
+                    } else {
+                        ScrollableList(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                            items(permissions) { permission -> Text(permission, style = FluentTheme.typography.caption) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { detailsPackage = null }) { Text(strings.appClose) } }
+        )
     }
 
     pendingUninstall?.let { app ->
@@ -372,6 +399,7 @@ private fun AppRow(
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onRequestDetails: () -> Unit,
+    onShowDetails: () -> Unit,
     onLaunch: () -> Unit,
     onForceStop: () -> Unit,
     onClearData: () -> Unit,
@@ -482,6 +510,10 @@ private fun AppRow(
                 onDismissRequest = { showMenu = false }
             ) {
                 DropdownMenuItem(
+                    text = { Text(strings.appManagerDetails) },
+                    onClick = { showMenu = false; onShowDetails() }
+                )
+                DropdownMenuItem(
                     text = { Text(strings.appManagerLaunch) },
                     leadingIcon = { Icon(Icons.Regular.Play, contentDescription = null) },
                     onClick = {
@@ -537,10 +569,10 @@ private fun AppRow(
 
 private fun chooseApkDestination(app: AppInfo): String? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Save APK"
+        dialogTitle = StringsManager.strings.value.apkSaveTitle
         dialogType = JFileChooser.SAVE_DIALOG
         currentDirectory = AppSettings.getExportDirectory()
-        fileFilter = FileNameExtensionFilter("Android package (*.apk)", "apk")
+        fileFilter = FileNameExtensionFilter(StringsManager.strings.value.androidPackageFilter, "apk")
         selectedFile = File(currentDirectory, sanitizeFileName(app.label).ifBlank { app.packageName } + ".apk")
     }
     if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
@@ -554,7 +586,7 @@ private fun chooseApkDestination(app: AppInfo): String? {
 
 private fun chooseApkBatchDirectory(): String? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Select Backup Directory"
+        dialogTitle = StringsManager.strings.value.backupDirectoryTitle
         fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
         isAcceptAllFileFilterUsed = false
         currentDirectory = AppSettings.getExportDirectory()
@@ -566,9 +598,9 @@ private fun chooseApkBatchDirectory(): String? {
 
 private fun chooseLocalApkFile(): File? {
     val chooser = JFileChooser().apply {
-        dialogTitle = "Select APK / APKS / XAPK"
+        dialogTitle = StringsManager.strings.value.apkSelectTitle
         fileSelectionMode = JFileChooser.FILES_ONLY
-        fileFilter = FileNameExtensionFilter("Android packages (*.apk, *.apks, *.xapk)", "apk", "apks", "xapk")
+        fileFilter = FileNameExtensionFilter(StringsManager.strings.value.androidBundleFilter, "apk", "apks", "xapk")
         currentDirectory = AppSettings.getExportDirectory()
     }
     return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {

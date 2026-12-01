@@ -47,7 +47,9 @@ import io.github.composefluent.icons.regular.Dismiss
 import io.github.composefluent.icons.regular.Pause
 import io.github.composefluent.icons.regular.Play
 import io.github.composefluent.icons.regular.Search
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +73,7 @@ import java.util.Date
 fun LogcatDialog(
     visible: Boolean,
     logcatFlowProvider: () -> Flow<String>,
+    loadProcesses: suspend () -> Map<String, String>,
     onClearDeviceLogcat: suspend () -> Unit,
     onExportSuccess: (String) -> Unit,
     onDismiss: () -> Unit
@@ -81,9 +84,12 @@ fun LogcatDialog(
     val entries = remember { mutableStateListOf<LogcatEntry>() }
     var minLevel by remember { mutableStateOf(LogLevel.VERBOSE) }
     var filterQuery by remember { mutableStateOf("") }
+    var processQuery by remember { mutableStateOf("") }
+    var processes by remember { mutableStateOf(emptyMap<String, String>()) }
     var paused by remember { mutableStateOf(false) }
     var autoScroll by remember { mutableStateOf(true) }
     var nextId by remember { mutableStateOf(1L) }
+    var exportError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -100,15 +106,38 @@ fun LogcatDialog(
                     }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            // Stream closed on dismiss or disconnect
+            // The device may disconnect while the dialog is open.
         }
     }
 
-    val filteredEntries = remember(entries.size, minLevel, filterQuery, paused) {
+    LaunchedEffect(processQuery.isNotBlank()) {
+        if (processQuery.isBlank()) return@LaunchedEffect
+        while (true) {
+            try {
+                processes = withContext(Dispatchers.IO) { loadProcesses() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                processes = emptyMap()
+            }
+            delay(2_000)
+        }
+    }
+
+    val snapshot = entries.toList()
+    val filteredEntries = remember(snapshot, minLevel, filterQuery, processQuery, processes) {
         val q = filterQuery.trim()
+        val process = processQuery.trim()
         entries.filter { entry ->
             entry.level.priority >= minLevel.priority &&
+                (process.isEmpty() || if (process.all(Char::isDigit)) {
+                    entry.pid == process
+                } else {
+                    processes[entry.pid]?.let { it == process || it.startsWith("$process:") } == true
+                }) &&
                 (q.isEmpty() ||
                     entry.tag.contains(q, ignoreCase = true) ||
                     entry.message.contains(q, ignoreCase = true) ||
@@ -116,7 +145,7 @@ fun LogcatDialog(
         }
     }
 
-    LaunchedEffect(filteredEntries.size, autoScroll) {
+    LaunchedEffect(filteredEntries.lastOrNull()?.id, autoScroll) {
         if (autoScroll && filteredEntries.isNotEmpty()) {
             listState.scrollToItem(filteredEntries.lastIndex)
         }
@@ -171,12 +200,20 @@ fun LogcatDialog(
                         Text(strings.commonClear)
                     }
                     OutlinedButton(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss").format(Date())
-                            val outFile = File(AppSettings.getExportDirectory(), "logcat_$timestamp.log")
-                            outFile.writeText(filteredEntries.joinToString("\n") { it.rawLine })
-                            withContext(Dispatchers.Main) {
+                        scope.launch {
+                            exportError = null
+                            try {
+                                val outFile = withContext(Dispatchers.IO) {
+                                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS").format(Date())
+                                    File(AppSettings.getExportDirectory(), "logcat_$timestamp.log").apply {
+                                        writeText(filteredEntries.joinToString("\n") { it.rawLine })
+                                    }
+                                }
                                 onExportSuccess(outFile.absolutePath)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                exportError = strings.fileExportFailed(error.message.orEmpty())
                             }
                         }
                     }) {
@@ -214,10 +251,18 @@ fun LogcatDialog(
                     FilterChip(
                         selected = autoScroll,
                         onClick = { autoScroll = !autoScroll },
-                        label = { Text("Auto") }
+                        label = { Text(strings.logcatAutoScroll) }
                     )
                 }
 
+                OutlinedTextField(
+                    value = processQuery,
+                    onValueChange = { processQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                    placeholder = { Text(strings.logcatProcessFilter) }
+                )
+                exportError?.let { Text(it, color = FluentTheme.colors.system.critical) }
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider()
 

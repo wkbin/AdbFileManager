@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
 import kotlinx.io.IOException
 import data.remote.adb.env.Environment
 import java.io.File
@@ -61,6 +62,34 @@ class AdbImpl(
         return terminal.runSafe(listOf(executablePath, "pair", "$ipAddress:$port", code))
     }
 
+    override suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit) {
+        val paired = awaitQrPairingEndpoint(pairing, ::discoverWirelessServices)
+        onStage(WirelessQrStage.PAIRING)
+        val address = if (':' in paired.host) "[${paired.host}]:${paired.port}" else "${paired.host}:${paired.port}"
+        val response = terminal.runSafe(
+            listOf(executablePath, "pair", address),
+            throwOnError = true,
+            timeoutMs = 15_000,
+            stdin = pairing.password
+        )
+        val success = response.firstOrNull { "Successfully paired to " in it }
+            ?: throw AdbConnectionException("ADB pairing failed")
+        val guid = success.substringAfter("[guid=", "").substringBefore(']').ifBlank { null }
+
+        onStage(WirelessQrStage.CONNECTING)
+        val endpoint = awaitQrConnectionEndpoint(paired, ::discoverWirelessServices, guid)
+        val service = "${endpoint.name}.${endpoint.serviceType}"
+        val connection = terminal.runSafe(listOf(executablePath, "connect", service), throwOnError = true)
+        if (connection.none { it.startsWith("connected to ") || it.startsWith("already connected to ") }) {
+            throw AdbConnectionException("ADB connection failed")
+        }
+    }
+
+    private suspend fun discoverWirelessServices(): List<WirelessEndpoint> {
+        val output = terminal.runSafe(listOf(executablePath, "mdns", "services"), throwOnError = true)
+        return parseAdbMdnsServices(output)
+    }
+
     override suspend fun listAvds(): List<AndroidVirtualDevice> {
         val androidHome = try {
             Environment.ANDROID_HOME
@@ -86,6 +115,10 @@ class AdbImpl(
         return terminal.runSafe(commandArgs, throwOnError)
     }
 
+    override suspend fun shellQuiet(adbDevice: AdbDevice, vararg args: String, throwOnError: Boolean): List<String> =
+        terminal.runSafe(listOf(executablePath, "-s", adbDevice.deviceId, "shell") + args,
+            throwOnError, logOutput = false)
+
     override suspend fun push(
         adbDevice: AdbDevice,
         localPath: String,
@@ -104,10 +137,8 @@ class AdbImpl(
         localPath: String,
         throwOnError: Boolean
     ): List<String> {
-        return terminal.runSafe(
-            listOf(executablePath, "-s", adbDevice.deviceId, "pull", remotePath, localPath),
-            throwOnError
-        )
+        val args = listOf(executablePath, "-s", adbDevice.deviceId, "pull", remotePath, localPath)
+        return if (throwOnError) terminal.connectSafe(args).toList() else terminal.runSafe(args)
     }
 
     override fun pushWithProgress(
@@ -131,33 +162,28 @@ class AdbImpl(
         localPath: String,
         progressCallback: AdbTransferProgress
     ): Flow<String> = channelFlow {
-        // ponytail: poll local file size while adb pull runs, since adb pull has no -p flag
-        val sizeOutput = terminal.runSafe(
-            listOf(executablePath, "-s", adbDevice.deviceId, "shell", "stat", "-c", "%s", remotePath),
-            throwOnError = false
-        )
-        val totalSize = sizeOutput.firstOrNull()?.trim()?.toLongOrNull() ?: 0L
+        val quotedPath = "'${remotePath.replace("'", "'\\''")}'"
+        val command = "if [ -d $quotedPath ]; then ${directorySizeCommand(remotePath)}; " +
+            "else stat -c %s -- $quotedPath; fi"
+        val quotedCommand = "'${command.replace("'", "'\\''")}'"
+        val totalSize = shellQuiet(adbDevice, "sh", "-c", quotedCommand)
+            .firstNotNullOfOrNull { it.trim().toLongOrNull() } ?: 0L
 
         val pullDeferred = async(Dispatchers.IO) {
-            terminal.runSafe(
-                listOf(executablePath, "-s", adbDevice.deviceId, "pull", remotePath, localPath),
-                throwOnError = true
-            )
+            pull(adbDevice, remotePath, localPath, throwOnError = true)
         }
 
         val localFile = File(localPath)
         if (totalSize > 0) {
             while (!pullDeferred.isCompleted) {
-                delay(100)
-                if (localFile.exists()) {
-                    val percent = (localFile.length() * 100 / totalSize).toInt().coerceIn(0, 100)
-                    progressCallback.onProgress(percent)
-                }
+                delay(400)
+                val bytes = if (localFile.isDirectory) localFile.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    else localFile.length()
+                if (bytes > 0L) progressCallback.onProgress((bytes * 100 / totalSize).toInt().coerceIn(0, 99))
             }
         }
-        progressCallback.onProgress(100)
-
         val result = pullDeferred.await()
+        progressCallback.onProgress(100)
         result.forEach { send(it) }
     }.flowOn(Dispatchers.IO)
 
@@ -172,4 +198,16 @@ class AdbImpl(
         val (ipAddress, port) = matchResult.destructured
         return AdbWifiState(true, ipAddress, port)
     }
+}
+
+internal fun parseAdbMdnsServices(output: List<String>): List<WirelessEndpoint> = output.mapNotNull { line ->
+    val fields = line.trim().split(Regex("\\s+"))
+    if (fields.size != 3) return@mapNotNull null
+    val (name, type, address) = fields
+    val serviceType = type.removeSuffix(".local.").removeSuffix(".")
+    if (serviceType != ADB_TLS_PAIRING && serviceType != ADB_TLS_CONNECT) return@mapNotNull null
+    val host = address.substringBeforeLast(':', "").removeSurrounding("[", "]")
+    val port = address.substringAfterLast(':').toIntOrNull() ?: return@mapNotNull null
+    if (host.isBlank() || port !in 1..65535) return@mapNotNull null
+    WirelessEndpoint(name, host, port, serviceType)
 }

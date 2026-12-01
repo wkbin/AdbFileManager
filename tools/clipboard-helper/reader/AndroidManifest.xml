@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="top.wkbin.filemanager.clipboard"
+    android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34" />
+    <application android:debuggable="true" android:allowBackup="false"
+        android:label="ADB File Manager" android:theme="@android:style/Theme.Material.Light.Dialog.Alert">
+        <activity android:name=".ReadClipboardActivity" android:exported="true"
+            android:excludeFromRecents="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

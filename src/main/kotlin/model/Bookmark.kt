@@ -7,5 +7,6 @@ data class Bookmark(
     val id: Long = System.currentTimeMillis(),
     val name: String,
     val path: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val deviceId: String? = null
 )

@@ -134,7 +134,7 @@ fun FrameWindowScope.CustomWindowFrame(
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Settings,
-                                contentDescription = "设置",
+                                contentDescription = strings.settingsTitle,
                                 tint = FluentTheme.colors.text.accent.primary
                             )
                         }

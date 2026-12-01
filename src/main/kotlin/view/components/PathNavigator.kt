@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import model.StringsManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 /**
  * 路径导航组件
@@ -41,7 +43,10 @@ fun PathNavigator(
     currentPath: List<String>,
     onPathClick: (Int) -> Unit,
     onPathInput: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    rootLabel: String? = null,
+    showPathEditor: Boolean = true,
+    suggestPaths: (suspend (String) -> List<String>)? = null
 ) {
     val strings by StringsManager.strings.collectAsState()
     // 是否应显示完整路径
@@ -59,7 +64,7 @@ fun PathNavigator(
         ) {
             // 根目录按钮
             PathItem(
-                text = strings.navRoot,
+                text = rootLabel ?: strings.navRoot,
                 onClick = { onPathClick(-1) },
                 isLast = currentPath.isEmpty()
             )
@@ -138,7 +143,7 @@ fun PathNavigator(
             }
 
             // 添加编辑按钮
-            IconButton(
+            if (showPathEditor) IconButton(
                 onClick = { showPathInputDialog = true },
                 modifier = Modifier.size(28.dp)
             ) {
@@ -173,6 +178,21 @@ fun PathNavigator(
             )
         }
 
+        var suggestions by remember { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(textFieldValue.text, suggestPaths) {
+            suggestions = emptyList()
+            if (suggestPaths != null) {
+                delay(220)
+                try {
+                    suggestions = suggestPaths(textFieldValue.text)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    suggestions = emptyList()
+                }
+            }
+        }
+
         Dialog(onDismissRequest = { showPathInputDialog = false }) {
             DialogSurface(
                 modifier = Modifier
@@ -204,6 +224,12 @@ fun PathNavigator(
                         singleLine = true,
                         placeholder = { Text(strings.pathInputPlaceholder) }
                     )
+                    suggestions.forEach { path ->
+                        TextButton(onClick = {
+                            val value = "$path/"
+                            textFieldValue = TextFieldValue(value, TextRange(value.length))
+                        }) { Text(path, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -30,9 +30,8 @@ object ApkInspector {
                     .toList()
                 require(apkEntries.isNotEmpty()) { "No .apk entries found inside ${file.name}" }
                 splitNames = apkEntries.map { it.name }.sorted()
-                val primary = apkEntries.firstOrNull {
-                    it.name.substringAfterLast('/').equals("base.apk", ignoreCase = true)
-                } ?: apkEntries.maxBy { it.size }
+                val preferredBase = preferredApkBase(apkEntries.map { it.name })
+                val primary = apkEntries.firstOrNull { it.name == preferredBase } ?: apkEntries.maxBy { it.size }
                 zip.getInputStream(primary).use { input ->
                     tempApk.outputStream().use { output -> input.copyTo(output) }
                 }

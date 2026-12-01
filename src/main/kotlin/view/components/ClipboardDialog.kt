@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.component.Text
+import io.github.composefluent.FluentTheme
 import model.StringsManager
 import view.fluent.AlertDialog
 import view.fluent.Button
@@ -43,7 +44,7 @@ fun ClipboardDialog(
     var text by remember { mutableStateOf("") }
 
     LaunchedEffect(readClipboardText) {
-        if (!readClipboardText.isNullOrBlank()) {
+        if (readClipboardText != null) {
             text = readClipboardText
         }
     }
@@ -67,6 +68,7 @@ fun ClipboardDialog(
                         Text(strings.clipboardRead)
                     }
                 }
+                if (isReading) Text(strings.clipboardConfirmOnDevice, style = FluentTheme.typography.caption)
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },

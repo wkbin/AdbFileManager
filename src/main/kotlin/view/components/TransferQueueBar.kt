@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,7 +112,7 @@ fun TransferQueueBar(
                             )
                         }
                         Spacer(Modifier.height(4.dp))
-                        if (running.totalBytes > 0L || running.totalItems > 1) {
+                        if (running.totalBytes > 0L || running.totalItems > 1 || running.currentItemPercent != null) {
                             LinearProgressIndicator(
                                 progress = { running.fraction },
                                 modifier = Modifier.fillMaxWidth().height(3.dp)
@@ -236,7 +237,8 @@ private fun TransferTaskRow(
                 val subtitle = when (task.status) {
                     TransferTaskStatus.QUEUED -> strings.transferStatusQueued
                     TransferTaskStatus.RUNNING -> formatTransferSummary(task, strings)
-                    TransferTaskStatus.COMPLETED -> strings.transferComplete
+                    TransferTaskStatus.COMPLETED -> if (task.skippedItems == 0) strings.transferComplete
+                    else "${strings.transferComplete} · ${strings.transferSkipped(task.skippedItems)}"
                     TransferTaskStatus.FAILED -> task.errorMessage ?: strings.transferStatusFailed
                     TransferTaskStatus.CANCELLED -> strings.transferStatusCancelled
                 }
@@ -251,9 +253,22 @@ private fun TransferTaskRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                task.deviceId?.let { deviceId ->
+                    Text(strings.transferDevice(deviceId), style = FluentTheme.typography.caption)
+                }
+                if (task.routes.isNotEmpty()) {
+                    SelectionContainer {
+                        Column {
+                            task.routes.forEach { route ->
+                                Text(route.source, style = FluentTheme.typography.caption)
+                                Text("→ ${route.destination}", style = FluentTheme.typography.caption)
+                            }
+                        }
+                    }
+                }
                 if (task.status == TransferTaskStatus.RUNNING) {
                     Spacer(Modifier.height(4.dp))
-                    if (task.totalBytes > 0L || task.totalItems > 1) {
+                    if (task.totalBytes > 0L || task.totalItems > 1 || task.currentItemPercent != null) {
                         LinearProgressIndicator(
                             progress = { task.fraction },
                             modifier = Modifier.fillMaxWidth().height(3.dp)

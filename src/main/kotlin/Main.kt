@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +37,7 @@ import org.koin.core.Koin
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import model.StringsManager
+import model.AppSettings
 import runtime.AdbStore
 import runtime.ContextStore
 import top.wkbin.filemanager.generated.resources.Res
@@ -45,6 +48,11 @@ import view.theme.AdbFileManagerTheme
 import java.io.File
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
+import java.awt.Frame
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 
 // Composition locals
 val LocalWindow = compositionLocalOf<ComposeWindow> { error("Window not provided") }
@@ -80,6 +88,7 @@ fun main() {
 
 private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
 
+    val strings by StringsManager.strings.collectAsState()
     var isRuntimeInitialized by remember { mutableStateOf(false) }
     var runtimeInitError by remember { mutableStateOf<String?>(null) }
 
@@ -90,6 +99,15 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
         calculateInitialWindowSize(availableScreen.width, availableScreen.height)
     }
 
+    val savedBounds = remember {
+        AppSettings.windowBounds?.takeIf { saved ->
+            GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { screen ->
+                val visible = screen.defaultConfiguration.bounds.intersection(saved)
+                visible.width >= 100 && visible.height >= 60
+            }
+        }
+    }
+
     // 初始化ADB运行时
     initAdbRuntime(adbStore) { error ->
         runtimeInitError = error
@@ -98,12 +116,12 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
 
     // 主应用程序窗口
     Window(
-        title = StringsManager.strings.value.appTitle,
+        title = strings.appTitle,
         icon = painterResource(Res.drawable.app_logo),
         state = rememberWindowState(
-            position = WindowPosition(Alignment.Center),
-            width = initialWindowSize.width.dp,
-            height = initialWindowSize.height.dp
+            position = savedBounds?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center),
+            width = (savedBounds?.width ?: initialWindowSize.width).dp,
+            height = (savedBounds?.height ?: initialWindowSize.height).dp
         ),
         onCloseRequest = ::exitApplication,
         undecorated = true  // 移除默认窗口装饰
@@ -113,6 +131,28 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
                 minOf(900, (availableScreen.width * 0.85).toInt()),
                 minOf(600, (availableScreen.height * 0.85).toInt())
             )
+        }
+
+        DisposableEffect(window) {
+            val saveBounds = {
+                if (window.extendedState == Frame.NORMAL) AppSettings.windowBounds = window.bounds
+            }
+            val debounce = javax.swing.Timer(400) { saveBounds() }.apply { isRepeats = false }
+            val listener = object : ComponentAdapter() {
+                override fun componentMoved(event: ComponentEvent) = debounce.restart()
+                override fun componentResized(event: ComponentEvent) = debounce.restart()
+            }
+            val closing = object : WindowAdapter() {
+                override fun windowClosing(event: WindowEvent) = saveBounds()
+            }
+            window.addComponentListener(listener)
+            window.addWindowListener(closing)
+            onDispose {
+                debounce.stop()
+                saveBounds()
+                window.removeComponentListener(listener)
+                window.removeWindowListener(closing)
+            }
         }
 
         CompositionLocalProvider(
@@ -142,7 +182,7 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
                             )
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "正在准备 ADB 运行环境…",
+                                text = strings.preparingAdb,
                                 style = FluentTheme.typography.body,
                                 color = FluentTheme.colors.text.text.secondary
                             )

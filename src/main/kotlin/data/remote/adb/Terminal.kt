@@ -21,14 +21,16 @@ class Terminal(
     suspend fun runSafe(
         commandArgs: List<String>,
         throwOnError: Boolean = false,
-        timeoutMs: Long = defaultTimeoutMs
+        timeoutMs: Long = defaultTimeoutMs,
+        stdin: String? = null,
+        logOutput: Boolean = true
     ): List<String> = withContext(Dispatchers.IO) {
         if (commandArgs.isEmpty()) {
             logWarning("Command args are empty.")
             return@withContext emptyList()
         }
 
-        executeProcess(commandArgs, commandArgs.joinToString(" "), throwOnError, timeoutMs)
+        executeProcess(commandArgs, commandArgs.joinToString(" "), throwOnError, timeoutMs, stdin, logOutput)
     }
 
     @OptIn(InternalCoroutinesApi::class)
@@ -36,41 +38,51 @@ class Terminal(
         commandArgs: List<String>,
         commandLog: String,
         throwOnError: Boolean,
-        timeoutMs: Long
+        timeoutMs: Long,
+        stdin: String?,
+        logOutput: Boolean
     ): List<String> {
         var process: java.lang.Process? = null
-        val cancellationHandle = currentCoroutineContext().job.invokeOnCompletion(
-            onCancelling = true,
-            invokeImmediately = true
-        ) { cause ->
-            if (cause != null) {
-                process?.destroyForcibly()
-            }
-        }
         return try {
             withTimeout(timeoutMs.milliseconds) {
                 currentCoroutineContext().ensureActive()
-                process = ProcessBuilder(commandArgs)
+                val child = ProcessBuilder(commandArgs)
                     .redirectErrorStream(true)
                     .start()
-                currentCoroutineContext().ensureActive()
-
-                val output = process!!.inputStream.bufferedReader().readLines()
-
-                if (throwOnError) {
-                    val exitCode = process.waitFor()
-                    if (exitCode != 0) {
-                        val msg = output.joinToString("\n")
-                        throw AdbCommandException(
-                            exitCode,
-                            output,
-                            StringsManager.strings.value.terminalCommandFailed(exitCode, msg)
-                        )
-                    }
+                process = child
+                val cancellationHandle = currentCoroutineContext().job.invokeOnCompletion(
+                    onCancelling = true,
+                    invokeImmediately = true
+                ) { cause ->
+                    if (cause != null) child.destroyForcibly()
                 }
+                try {
+                    currentCoroutineContext().ensureActive()
+                    if (stdin != null) {
+                        child.outputStream.bufferedWriter().use { writer ->
+                            writer.write(stdin)
+                            writer.newLine()
+                        }
+                    }
+                    val output = child.inputStream.bufferedReader().use { it.readLines() }
 
-                output.also {
-                    logCommandOutput(commandLog, it)
+                    if (throwOnError) {
+                        val exitCode = child.waitFor()
+                        if (exitCode != 0) {
+                            val visibleOutput = if (logOutput) output else emptyList()
+                            val msg = visibleOutput.joinToString("\n")
+                            throw AdbCommandException(
+                                exitCode,
+                                visibleOutput,
+                                StringsManager.strings.value.terminalCommandFailed(exitCode, msg)
+                            )
+                        }
+                    }
+
+                    if (logOutput) logCommandOutput(commandLog, output)
+                    output
+                } finally {
+                    cancellationHandle.dispose()
                 }
             }
         } catch (e: TimeoutCancellationException) {
@@ -79,8 +91,6 @@ class Terminal(
         } catch (e: Exception) {
             process?.destroyForcibly()
             throw e
-        } finally {
-            cancellationHandle.dispose()
         }
     }
 
@@ -94,7 +104,7 @@ class Terminal(
         val commandLog = commandArgs.joinToString(" ")
         logInfo(commandLog)
 
-        val output = mutableListOf<String>()
+        val output = ArrayDeque<String>()
         val process = ProcessBuilder(commandArgs).redirectErrorStream(true).start()
         val cancellationHandle = currentCoroutineContext().job.invokeOnCompletion(
             onCancelling = true,
@@ -109,7 +119,8 @@ class Terminal(
             withContext(Dispatchers.IO) {
                 process.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
-                        output += line
+                        if (output.size == 64) output.removeFirst()
+                        output.addLast(line)
                         send(line)
                     }
                 }

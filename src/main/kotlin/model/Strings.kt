@@ -83,6 +83,8 @@ interface Strings {
     val bookmark: String
     fun bookmarkPath(currentPath: String): String
     val bookmarkNameLabel: String
+    val bookmarkGlobalScope: String
+    val bookmarkDeviceScope: String
     val bookmarkConfirm: String
     val bookmarkCancel: String
     val bookmarkEmpty: String
@@ -225,6 +227,16 @@ interface Strings {
     val deviceWirelessGuidePort: String
     val deviceWirelessGuidePairPort: String
     val deviceWirelessGuidePairCode: String
+    val deviceWirelessManual: String
+    val deviceWirelessQr: String
+    val deviceWirelessQrInstructions: String
+    val deviceWirelessQrWaiting: String
+    val deviceWirelessQrPairing: String
+    val deviceWirelessQrConnecting: String
+    val deviceWirelessQrScanFailed: String
+    val deviceWirelessQrPairFailed: String
+    val deviceWirelessQrConnectFailed: String
+    val deviceWirelessQrRetry: String
     
     val transferFile: String
     val transferPreparing: String
@@ -239,6 +251,14 @@ interface Strings {
     val transferStatusFailed: String
     val transferStatusCancelled: String
     val transferRetry: String
+    val transferConflictTitle: String
+    val transferConflictReplaceFolder: String
+    val transferConflictApplyToRemaining: String
+    val transferConflictSkip: String
+    val transferConflictReplace: String
+    val transferConflictKeepBoth: String
+    fun transferDevice(deviceId: String): String
+    fun transferSkipped(count: Int): String
 
     // Common & Selection
     val commonRefresh: String
@@ -362,6 +382,72 @@ interface Strings {
     fun editorLargeFileMessage(size: String): String
     val editorOpenTruncated: String
     val editorFormatCode: String
+    val appManagerDetails: String
+    val appManagerApkSize: String
+    val appManagerInstallSource: String
+    val appManagerUnknown: String
+    val apkSplitEntries: String
+    val apkPermissionsAdded: String
+    val apkPermissionsRemoved: String
+    val apkInspectFailed: String
+    val androidPackageFilter: String
+    val androidBundleFilter: String
+    val clipboardConfirmOnDevice: String
+    val clipboardReadTimeout: String
+    val clipboardTextTooLarge: String
+    val transferConcurrency: String
+    val screenRecordFailed: String
+    val prepareExternalDrag: String
+    val externalDragReady: String
+    val toolbarDeviceInfo: String
+    val toolbarMirror: String
+    val toolbarApps: String
+    val toolbarScreenshot: String
+    val toolbarClipboard: String
+    val apkSaveTitle: String
+    val backupDirectoryTitle: String
+    val apkSelectTitle: String
+    val actionFailed: String
+    val clipboardSent: String
+    val clipboardSendFailed: String
+    val imagePreviewFailed: String
+    val archiveReadFailed: String
+    val archiveExtracted: String
+    val archiveExtractFailed: String
+    val searchFailed: String
+    val loadDeviceInfoFailed: String
+    val rebootFailed: String
+    val rebootRequested: String
+    val appLaunchSent: String
+    val appLaunchFailed: String
+    val appStopped: String
+    val appStopFailed: String
+    val appDataCleared: String
+    val appClearFailed: String
+    val appEnabled: String
+    val appDisabled: String
+    val appUninstalled: String
+    val appUninstallFailed: String
+    val mirrorCustomPathInvalid: String
+    val mirrorLaunchFailed: String
+    val scrcpyChecking: String
+    val scrcpyConnecting: String
+    val scrcpyDownloading: String
+    val scrcpyExtracting: String
+    val scrcpyReady: String
+    val screenshotSaved: String
+    val screenshotFailed: String
+    val deletedItems: String
+    val movedItems: String
+    val copiedItems: String
+    val failedItems: String
+    val preparingAdb: String
+    val editorMinifyCode: String
+    val logcatProcessFilter: String
+    val logcatAutoScroll: String
+    val searchRecursivePlaceholder: String
+    val archiveParent: String
+    val selectExportDirectory: String
     fun editorFormatFailed(error: String): String
     val editorGoToLine: String
     val editorLineNumberLabel: String

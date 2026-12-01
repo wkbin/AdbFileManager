@@ -55,15 +55,15 @@ class BookmarkRepository {
         }
     }
 
-    suspend fun addBookmark(name: String, path: String): Bookmark = withContext(Dispatchers.IO) {
-        val bookmark = Bookmark(name = name, path = path)
+    suspend fun addBookmark(name: String, path: String, deviceId: String? = null): Bookmark = withContext(Dispatchers.IO) {
+        val bookmark = Bookmark(name = name, path = path, deviceId = deviceId)
         _bookmarks.update { currentList -> listOf(bookmark) + currentList }
         saveBookmarks()
         bookmark
     }
 
     suspend fun removeBookmark(bookmark: Bookmark) = withContext(Dispatchers.IO) {
-        _bookmarks.update { currentList -> currentList.filterNot { it.path == bookmark.path && it.name == bookmark.name } }
+        _bookmarks.update { currentList -> currentList.filterNot { it == bookmark } }
         saveBookmarks()
     }
 

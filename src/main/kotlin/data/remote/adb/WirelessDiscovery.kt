@@ -11,6 +11,7 @@ data class WirelessEndpoint(val name: String, val host: String, val port: Int, v
 
 interface WirelessDiscovery : AutoCloseable {
     val connectDevices: List<WirelessEndpoint>
+    val pairingDevices: List<WirelessEndpoint>
     fun start()
     fun stop()
     override fun close() = stop()
@@ -23,7 +24,10 @@ class JmDnsWirelessDiscovery : WirelessDiscovery {
     private var generation = 0
 
     override val connectDevices: List<WirelessEndpoint>
-        get() = services.values.toList().sortedBy { it.name }
+        get() = services.values.filter { it.serviceType != ADB_TLS_PAIRING }.sortedBy { it.name }
+
+    override val pairingDevices: List<WirelessEndpoint>
+        get() = services.values.filter { it.serviceType == ADB_TLS_PAIRING }
 
     @Synchronized
     override fun start() {
@@ -42,7 +46,7 @@ class JmDnsWirelessDiscovery : WirelessDiscovery {
                 return@forEach
             }
             instances += dns
-            listOf("_adb._tcp", "_adb-tls-connect._tcp").forEach { serviceType ->
+            listOf("_adb._tcp", ADB_TLS_CONNECT, ADB_TLS_PAIRING).forEach { serviceType ->
                 val type = "$serviceType.local."
                 dns.addServiceListener(type, object : ServiceListener {
                     override fun serviceAdded(event: ServiceEvent) {

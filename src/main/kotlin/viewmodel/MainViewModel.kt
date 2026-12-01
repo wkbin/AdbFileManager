@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import data.remote.adb.Adb
 import data.remote.adb.AdbDevice
 import data.remote.adb.AdbDevicePoller
+import data.remote.adb.WirelessQrPairing
+import data.remote.adb.WirelessQrStage
 import utils.UpdateInfo
 import utils.VersionChecker
 
@@ -65,6 +67,10 @@ class MainViewModel(
                 _connectionError.value = e.message ?: "Connection failed"
             }
         }
+    }
+
+    suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit) {
+        adb.pairAndConnectWithQrCode(pairing, onStage)
     }
 
     fun connect(device: AdbDevice) {

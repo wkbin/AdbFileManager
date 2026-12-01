@@ -32,6 +32,7 @@ kotlin {
 dependencies {
     implementation("com.flyfishxu:kadb:2.1.5")
     implementation("org.jmdns:jmdns:3.6.3")
+    implementation("com.google.zxing:core:3.5.4")
     implementation("org.conscrypt:conscrypt-openjdk-uber:2.5.2")
     implementation(compose.desktop.currentOs)
     implementation(compose.components.resources)

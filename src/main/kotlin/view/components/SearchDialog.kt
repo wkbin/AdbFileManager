@@ -138,7 +138,7 @@ fun SearchDialog(
                     placeholder = {
                         Text(
                             if (searchScope == SearchScope.Recursive)
-                                "在当前目录及子目录中全局搜索..."
+                                strings.searchRecursivePlaceholder
                             else
                                 strings.searchPlaceholder
                         )
@@ -147,7 +147,7 @@ fun SearchDialog(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Regular.Dismiss, contentDescription = "清除")
+                                Icon(Icons.Regular.Dismiss, contentDescription = strings.commonClear)
                             }
                         }
                     },

@@ -28,7 +28,9 @@ data class AppInfo(
     val apkSizeBytes: Long = 0L,
     val apkPath: String = "",
     val minSdkVersion: String = "",
-    val targetSdkVersion: String = ""
+    val targetSdkVersion: String = "",
+    val installSource: String? = null,
+    val requestedPermissions: List<String>? = null
 )
 
 /** Metadata extracted from a local APK / APKS / XAPK file before installation. */
@@ -44,5 +46,6 @@ data class ApkPreviewInfo(
     val sizeBytes: Long,
     val permissions: List<String>,
     val iconData: ByteArray? = null,
-    val splitEntries: List<String> = emptyList()
+    val splitEntries: List<String> = emptyList(),
+    val installedPermissions: List<String>? = null
 )

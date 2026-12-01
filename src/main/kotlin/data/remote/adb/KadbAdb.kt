@@ -90,6 +90,19 @@ class KadbAdb(
         return listOf("Successfully paired to $ipAddress:$port")
     }
 
+    override suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit) {
+        if (!AppSettings.useKadbWireless) return cli.pairAndConnectWithQrCode(pairing, onStage)
+
+        startDiscovery()
+        val paired = awaitQrPairingEndpoint(pairing) { discovery.pairingDevices }
+        onStage(WirelessQrStage.PAIRING)
+        Kadb.pair(paired.host, paired.port, pairing.password)
+
+        onStage(WirelessQrStage.CONNECTING)
+        val endpoint = awaitQrConnectionEndpoint(paired, { discovery.connectDevices })
+        connect(endpoint.host, endpoint.port.toString())
+    }
+
     override suspend fun devices(): List<String> {
         val cliDevices = try {
             cli.devices()
@@ -153,6 +166,10 @@ class KadbAdb(
             lines
         }
     }
+
+    override suspend fun shellQuiet(adbDevice: AdbDevice, vararg args: String, throwOnError: Boolean): List<String> =
+        if (endpoint(adbDevice.deviceId) == null) cli.shellQuiet(adbDevice, *args, throwOnError = throwOnError)
+        else shell(adbDevice, *args, throwOnError = throwOnError)
 
     override suspend fun push(adbDevice: AdbDevice, localPath: String, remotePath: String, throwOnError: Boolean): List<String> {
         val endpoint = endpoint(adbDevice.deviceId)

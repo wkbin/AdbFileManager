@@ -141,8 +141,8 @@ fun CodeEditorDialog(
         value = value.copy(selection = androidx.compose.ui.text.TextRange(idx.coerceIn(0, value.text.length)))
     }
 
-    fun formatContent() {
-        runCatching { utils.CodeFormatter.format(value.text, fileName) }
+    fun formatContent(compact: Boolean = false) {
+        runCatching { utils.CodeFormatter.format(value.text, fileName, compact) }
             .onSuccess { formatted ->
                 if (formatted != value.text) commit(TextFieldValue(formatted))
             }
@@ -216,7 +216,8 @@ fun CodeEditorDialog(
                     onRedo = ::redo,
                     onFind = { showFind = !showFind },
                     onGoToLine = { showGoToLine = !showGoToLine },
-                    onFormat = ::formatContent,
+                    onFormat = { formatContent() },
+                    onMinify = { formatContent(compact = true) },
                     onDismiss = ::requestClose
                 )
 
@@ -397,6 +398,7 @@ private fun EditorToolbar(
     onFind: () -> Unit,
     onGoToLine: () -> Unit,
     onFormat: () -> Unit,
+    onMinify: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings by StringsManager.strings.collectAsState()
@@ -411,6 +413,7 @@ private fun EditorToolbar(
             }
             if (canFormat) {
                 TextButton(onClick = onFormat) { Text(strings.editorFormatCode) }
+                TextButton(onClick = onMinify) { Text(strings.editorMinifyCode) }
             }
             TextButton(onClick = onGoToLine) { Text(strings.editorGoToLine) }
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(Icons.Regular.ArrowUndo, strings.editorUndo) }

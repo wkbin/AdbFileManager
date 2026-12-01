@@ -7,9 +7,18 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +29,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import model.AppInfo
@@ -27,22 +38,32 @@ import model.AppListFilter
 import model.AppSettings
 import model.Bookmark
 import model.FileItem
+import model.FileTransferBatch
+import model.FileTransferItem
 import model.FileTransferProgress
 import model.FileTransferState
 import model.FileUtils
 import model.RemoteAccessMode
+import model.RemoteFileTransfer
 import model.SortType
 import model.StringsManager
 import model.TransferDirection
 import model.TransferQueueManager
 import model.TransferTask
+import model.TransferConflict
+import model.TransferConflictAction
+import model.TransferConflictDecision
+import model.TransferRoute
 import model.LocalDestinationException
 import model.LocalDestinationFailure
-import model.validateLocalDestinationDirectory
+import model.copyDroppedFile
+import model.stageLocalTransfer
 import model.encodeTextLosslessly
 import model.normalizeDetectedTextEncoding
 import org.mozilla.universalchardet.UniversalDetector
 import data.remote.adb.AdbDevicePoller
+import data.remote.adb.AdbDevice
+import data.remote.adb.AdbTransferProgress
 import data.repository.BookmarkRepository
 import utils.ApkInspector
 import utils.ArchiveUtils
@@ -53,6 +74,8 @@ import view.state.FileManagerState
 import java.awt.Desktop
 import java.io.File
 import java.nio.charset.Charset
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -75,17 +98,31 @@ class FileManagerViewModel(
     val transferQueue = TransferQueueManager()
     val transferTasks: StateFlow<List<TransferTask>> = transferQueue.tasks
     val transferQueueExpanded: StateFlow<Boolean> = transferQueue.expanded
+    private val _transferConflict = MutableStateFlow<TransferConflict?>(null)
+    val transferConflict: StateFlow<TransferConflict?> = _transferConflict.asStateFlow()
+    private var conflictResponse: CompletableDeferred<TransferConflictDecision?>? = null
+
+    @Volatile
+    private var fileDevice: AdbDevice? = null
+    private var deviceScope = newDeviceScope()
+    private var loadFilesJob: Job? = null
 
     private data class QueuedTransfer(
         val taskId: String,
         val block: suspend CoroutineScope.(String) -> Unit
     )
     private val transferChannel = Channel<QueuedTransfer>(Channel.UNLIMITED)
+    private val transferConcurrency = MutableStateFlow(AppSettings.transferConcurrency)
+    private val runningTransfers = MutableStateFlow(emptyList<TransferTask>())
+    private val transferConflictMutex = Mutex()
+    private val _preparedDragFiles = MutableStateFlow<Map<RemoteFileTransfer, File>>(emptyMap())
+    val preparedDragFiles = _preparedDragFiles.asStateFlow()
 
     private var transferJob: Job? = null
     private var screenMirrorJob: Job? = null
     private var screenRecordJob: Job? = null
-    private var activeScreenRecordRemotePath: String? = null
+    private var clipboardReadJob: Job? = null
+    private var stopScreenRecording: CompletableDeferred<Unit>? = null
     private val appLabelSemaphore = Semaphore(2)
     private val appIconSemaphore = Semaphore(2)
     private val appDetailsRequested = Collections.synchronizedSet(mutableSetOf<String>())
@@ -94,11 +131,11 @@ class FileManagerViewModel(
     private val forwardHistory = ArrayDeque<String>()
 
     private val directoryPath get() = _directoryList.joinToString("/")
+    private val strings get() = StringsManager.strings.value
     val currentDirectoryPath get() = if (directoryPath.isEmpty()) "/" else "/$directoryPath"
 
     init {
         startTransferQueueWorker()
-        loadFiles()
         observeBookmarks()
     }
 
@@ -107,7 +144,13 @@ class FileManagerViewModel(
             for (queued in transferChannel) {
                 val currentTask = transferQueue.tasks.value.firstOrNull { it.id == queued.taskId }
                 if (currentTask == null || currentTask.isTerminal) continue
-                val job = launch(Dispatchers.IO) {
+                combine(transferConcurrency, runningTransfers, transferQueue.tasks) { limit, running, tasks ->
+                    tasks.none { it.id == queued.taskId && !it.isTerminal } ||
+                        (running.size < limit && running.none { sharesTransferPath(it, currentTask) })
+                }.first { it }
+                if (transferQueue.tasks.value.none { it.id == queued.taskId && !it.isTerminal }) continue
+                runningTransfers.update { it + currentTask }
+                val job = launch(start = CoroutineStart.LAZY) {
                     try {
                         transferQueue.markRunning(queued.taskId)
                         queued.block(this, queued.taskId)
@@ -119,9 +162,25 @@ class FileManagerViewModel(
                         _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: "Transfer failed"))
                     }
                 }
+                job.invokeOnCompletion { runningTransfers.update { it - currentTask } }
                 transferQueue.attachJob(queued.taskId, job)
-                job.join()
+                job.start()
             }
+        }
+    }
+
+    fun reloadTransferConcurrency() {
+        transferConcurrency.value = AppSettings.transferConcurrency
+    }
+
+    private fun sharesTransferPath(first: TransferTask, second: TransferTask): Boolean {
+        fun paths(task: TransferTask) = task.routes.flatMap { listOf(it.source, it.destination) }
+            .filter { it.startsWith('/') || (it.length > 2 && it[1] == ':') }
+            .map { it.replace('\\', '/').trimEnd('/') }
+        val firstPaths = paths(first)
+        return paths(second).any { path ->
+            firstPaths.any { it.equals(path, ignoreCase = true) ||
+                it.startsWith("$path/", ignoreCase = true) || path.startsWith("$it/", ignoreCase = true) }
         }
     }
 
@@ -130,6 +189,8 @@ class FileManagerViewModel(
         direction: TransferDirection,
         totalBytes: Long = 0L,
         totalItems: Int = 1,
+        device: AdbDevice? = null,
+        routes: List<TransferRoute> = emptyList(),
         retryPayload: (() -> Unit)? = null,
         block: suspend CoroutineScope.(String) -> Unit
     ) {
@@ -138,27 +199,72 @@ class FileManagerViewModel(
             direction = direction,
             totalBytes = totalBytes,
             totalItems = totalItems,
+            deviceId = device?.deviceId,
+            routes = routes,
             retryPayload = retryPayload
         )
         transferChannel.trySend(QueuedTransfer(task.id, block))
     }
 
-    private fun observeBookmarks() {
-        bookmarkRepository.bookmarks.onEach { bookmarks ->
-            _state.update {
-                it.copy(
-                    bookmarks = bookmarks,
-                    currentPathBookmarked = bookmarkRepository.isBookmarked("/$directoryPath")
-                )
-            }
-        }.launchIn(viewModelScope)
+    fun resolveTransferConflict(decision: TransferConflictDecision?) {
+        conflictResponse?.complete(decision)
     }
 
-    private fun checkCurrentPathBookmarked() {
-        viewModelScope.launch {
-            val isBookmarked = bookmarkRepository.isBookmarked("/$directoryPath")
-            _state.update { it.copy(currentPathBookmarked = isBookmarked) }
+    private suspend fun askTransferConflict(conflict: TransferConflict): TransferConflictDecision =
+        transferConflictMutex.withLock {
+            withContext(Dispatchers.Main) {
+                val response = CompletableDeferred<TransferConflictDecision?>()
+                conflictResponse = response
+                _transferConflict.value = conflict
+                try {
+                    response.await() ?: throw CancellationException()
+                } finally {
+                    conflictResponse = null
+                    _transferConflict.value = null
+                }
+            }
         }
+
+    fun showFileDevice(device: AdbDevice?) {
+        if (fileDevice?.deviceId == device?.deviceId) return
+        deviceScope.cancel()
+        deviceScope = newDeviceScope()
+        fileDevice = device
+        stopScreenRecording?.complete(Unit)
+        stopScreenRecording = null
+        backHistory.clear()
+        forwardHistory.clear()
+        appInfoCache.clear()
+        appDetailsRequested.clear()
+        _state.value = FileManagerState()
+        _directoryList.clear()
+        refreshVisibleBookmarks()
+        if (device != null) {
+            val initial = AppSettings.remoteDirectory(device.deviceId).trim().ifEmpty { "storage/emulated/0" }
+            applyDirectoryPath(initial, recordHistory = false)
+        }
+    }
+
+    private fun newDeviceScope(): CoroutineScope =
+        CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]))
+
+    private fun transferDevice(): AdbDevice? =
+        fileDevice?.takeIf { it.deviceId == adbDevicePoller.currentDevice.value?.deviceId }
+
+    private fun observeBookmarks() {
+        bookmarkRepository.bookmarks.onEach { refreshVisibleBookmarks() }.launchIn(viewModelScope)
+    }
+
+    private fun refreshVisibleBookmarks() {
+        val deviceId = fileDevice?.deviceId
+        val visible = bookmarkRepository.bookmarks.value.filter { it.deviceId == null || it.deviceId == deviceId }
+        _state.update { it.copy(bookmarks = visible, currentPathBookmarked = visible.any { bookmark ->
+            bookmark.path == currentDirectoryPath
+        }) }
+    }
+
+    private fun rememberRemoteDirectory() {
+        fileDevice?.let { AppSettings.saveRemoteDirectory(it.deviceId, currentDirectoryPath) }
     }
 
     fun dispatch(intent: FileManagerIntent) {
@@ -230,7 +336,7 @@ class FileManagerViewModel(
             FileManagerIntent.DismissAddBookmarkDialog -> {
                 _state.update { it.copy(showAddBookmarkDialog = false) }
             }
-            is FileManagerIntent.AddBookmark -> addBookmark(intent.name)
+            is FileManagerIntent.AddBookmark -> addBookmark(intent.name, intent.deviceOnly)
             is FileManagerIntent.RemoveBookmark -> removeBookmark(intent.bookmark)
             is FileManagerIntent.NavigateToBookmark -> navigateToBookmark(intent.bookmark)
             is FileManagerIntent.RequestChangePermissions -> {
@@ -299,7 +405,10 @@ class FileManagerViewModel(
             FileManagerIntent.ShowLogcat -> _state.update { it.copy(showLogcatDialog = true) }
             FileManagerIntent.DismissLogcat -> _state.update { it.copy(showLogcatDialog = false) }
             FileManagerIntent.ShowClipboardDialog -> _state.update { it.copy(showClipboardDialog = true) }
-            FileManagerIntent.DismissClipboardDialog -> _state.update { it.copy(showClipboardDialog = false) }
+            FileManagerIntent.DismissClipboardDialog -> {
+                clipboardReadJob?.cancel()
+                _state.update { it.copy(showClipboardDialog = false, isReadingClipboard = false, clipboardReadText = null) }
+            }
             is FileManagerIntent.PushClipboard -> pushClipboard(intent.text)
             FileManagerIntent.ReadClipboard -> readClipboard()
             FileManagerIntent.ClearHighlightedFile -> _state.update { it.copy(highlightedFileName = null) }
@@ -334,13 +443,27 @@ class FileManagerViewModel(
         loadFiles()
     }
 
+    suspend fun suggestDirectories(input: String): List<String> {
+        val device = transferDevice() ?: return emptyList()
+        val state = _state.value
+        val absolute = "/" + input.trim().trimStart('/')
+        val parent = absolute.substringBeforeLast('/', "")
+        val prefix = absolute.substringAfterLast('/')
+        val suggestions = withContext(Dispatchers.IO) {
+            adbDevicePoller.filesFor(device).suggestDirectories(parent, prefix, state.accessMode, state.runAsPackage)
+        }
+        return suggestions.takeIf { transferDevice() == device }.orEmpty()
+    }
+
     fun logcatFlow(): kotlinx.coroutines.flow.Flow<String> = adbDevicePoller.logcatFlow()
+
+    suspend fun logcatProcesses() = adbDevicePoller.logcatProcesses()
 
     suspend fun clearLogcat() = adbDevicePoller.clearLogcat()
 
     private fun changePermissions(fileName: String, permissions: String) {
         _state.update { it.copy(operationInProgress = true, showChangePermissionsDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.changePermissions(directoryPath, fileName, permissions)
                 // 添加延迟，确保权限修改生效
@@ -355,10 +478,11 @@ class FileManagerViewModel(
         }
     }
 
-    private fun addBookmark(name: String) {
-        viewModelScope.launch {
+    private fun addBookmark(name: String, deviceOnly: Boolean) {
+        val deviceId = if (deviceOnly) transferDevice()?.deviceId ?: return else null
+        deviceScope.launch {
             try {
-                bookmarkRepository.addBookmark(name, "/$directoryPath")
+                bookmarkRepository.addBookmark(name, currentDirectoryPath, deviceId)
                 _state.update { it.copy(showAddBookmarkDialog = false) }
                 _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.bookmarkAddedSuccess))
             } catch (e: Exception) {
@@ -368,7 +492,7 @@ class FileManagerViewModel(
     }
 
     private fun removeBookmark(bookmark: Bookmark) {
-        viewModelScope.launch {
+        deviceScope.launch {
             try {
                 bookmarkRepository.removeBookmark(bookmark)
                 _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.bookmarkRemovedSuccess))
@@ -431,21 +555,23 @@ class FileManagerViewModel(
         val pathSegments = path.trim().split("/").filter { it.isNotEmpty() }
         _directoryList.clear()
         _directoryList.addAll(pathSegments)
-        AppSettings.lastRemoteDir = currentDirectoryPath
+        rememberRemoteDirectory()
         loadFiles()
-        checkCurrentPathBookmarked()
+        refreshVisibleBookmarks()
     }
 
     private fun resetDirectory(directoryPath: String) {
+        val device = transferDevice() ?: return
         val previous = currentDirectoryPath
-        viewModelScope.launch {
+        deviceScope.launch {
             try {
                 val newPath = directoryPath.trim()
                 if (newPath.isNotEmpty() || newPath == "/") {
                     val stateSnap = _state.value
                     val hasPermission = withContext(Dispatchers.IO) {
-                        adbDevicePoller.checkPermission(newPath, stateSnap.accessMode, stateSnap.runAsPackage)
+                        adbDevicePoller.filesFor(device).checkPermission(newPath, stateSnap.accessMode, stateSnap.runAsPackage)
                     }
+                    if (transferDevice()?.deviceId != device.deviceId) return@launch
                     if (!hasPermission) {
                         _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.pathInvalid(newPath)))
                         return@launch
@@ -454,11 +580,14 @@ class FileManagerViewModel(
                     val pathSegments = newPath.split("/").filter { it.isNotEmpty() }
                     _directoryList.clear()
                     _directoryList.addAll(pathSegments)
-                    AppSettings.lastRemoteDir = currentDirectoryPath
+                    rememberRemoteDirectory()
                     loadFiles()
-                    checkCurrentPathBookmarked()
+                    refreshVisibleBookmarks()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (transferDevice()?.deviceId != device.deviceId) return@launch
                 _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.pathInvalid(e.message ?: "")))
             }
         }
@@ -497,44 +626,24 @@ class FileManagerViewModel(
             ?.find { it.fileName == fileName }?.sizeBytes ?: 0L
         val stateSnap = _state.value
         val filePath = "${directoryPath}/${fileName}"
+        val device = transferDevice() ?: return
+        val operations = adbDevicePoller.filesFor(device)
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val tempFile = File.createTempFile("pull_", ".tmp")
             try {
-                if (stateSnap.accessMode == RemoteAccessMode.STANDARD) {
-                    adbDevicePoller.pullWithProgress(
-                        filePath,
-                        tempFile.absolutePath,
-                        data.remote.adb.AdbTransferProgress { }
-                    ).collect { }
+                if (truncateBytes != null) {
+                    tempFile.writeBytes(operations.readFilePrefix(filePath, truncateBytes, stateSnap.accessMode, stateSnap.runAsPackage))
                 } else {
-                    adbDevicePoller.pull(filePath, tempFile.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
-                }
-                val bytesToDecode = if (truncateBytes != null && tempFile.length() > truncateBytes) {
-                    tempFile.inputStream().use { input ->
-                        ByteArray(truncateBytes).also { buf ->
-                            var read = 0
-                            while (read < truncateBytes) {
-                                val r = input.read(buf, read, truncateBytes - read)
-                                if (r <= 0) break
-                                read += r
-                            }
-                            if (read < truncateBytes) return@use buf.copyOf(read)
-                        }
-                    }
-                } else {
-                    null
+                    operations.pull(filePath, tempFile.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
                 }
                 val encoding = if (useDetectedEncoding) {
                     detectEncoding(tempFile)
                 } else {
                     _state.value.fileEncoding
                 }
-                val content = if (bytesToDecode != null) {
-                    String(bytesToDecode, Charset.forName(encoding))
-                } else {
-                    tempFile.readText(Charset.forName(encoding))
-                }
+                val content = tempFile.readText(Charset.forName(encoding))
+                if (fileDevice != device) return@launch
                 _state.update {
                     it.copy(
                         fileName = fileName,
@@ -555,22 +664,19 @@ class FileManagerViewModel(
     }
 
     private fun openWithSystemApp(fileName: String) {
-        val stateSnap = _state.value
-        val remotePath = "${directoryPath}/$fileName"
-        val previewDir = File(System.getProperty("java.io.tmpdir"), "afm_preview").apply { mkdirs() }
-        val localTarget = File(previewDir, fileName)
+        val item = (_state.value.files as? LoadState.Success)?.data?.find { it.fileName == fileName } ?: return
+        val source = captureRemoteFile(item) ?: return
+        val operations = adbDevicePoller.filesFor(source.device)
         enqueueTransfer(
             title = fileName,
             direction = TransferDirection.DOWNLOAD,
-            totalBytes = ((_state.value.files as? LoadState.Success)?.data?.find { it.fileName == fileName }?.sizeBytes ?: 0L)
+            totalBytes = source.sizeBytes,
+            device = source.device
         ) { taskId ->
-            if (stateSnap.accessMode == RemoteAccessMode.STANDARD) {
-                val total = ((_state.value.files as? LoadState.Success)?.data?.find { it.fileName == fileName }?.sizeBytes ?: 0L)
-                adbDevicePoller.pullWithProgress(remotePath, localTarget.absolutePath) { pct ->
-                    transferQueue.updateProgress(taskId, (pct / 100f * total).toLong(), totalBytes = total)
-                }.collect { }
-            } else {
-                adbDevicePoller.pull(remotePath, localTarget.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
+            validateLocalFileName(fileName)
+            val localTarget = File(Files.createTempDirectory("afm-preview-").toFile(), fileName)
+            operations.pullTransfer(source.path, localTarget, source.isDirectory, source.accessMode, source.runAsPackage) { percent ->
+                transferQueue.updateProgress(taskId, source.sizeBytes * percent / 100)
             }
             withContext(Dispatchers.IO) {
                 if (Desktop.isDesktopSupported()) {
@@ -595,161 +701,212 @@ class FileManagerViewModel(
         return normalizeDetectedTextEncoding(detector.detectedCharset)
     }
 
-    private fun importFiles(files: List<File>) {
-        if (files.isEmpty()) return
-        val targetRemoteBase = directoryPath
-        val totalSize = files.sumOf { f ->
-            if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length()
-        }
-        val title = if (files.size == 1) files.first().name else "${files.first().name} (+${files.size - 1})"
+    private fun enqueueFileBatch(
+        device: AdbDevice?,
+        direction: TransferDirection,
+        batch: FileTransferBatch,
+        onUpdated: suspend () -> Unit = {}
+    ) {
+        val remaining = batch.remaining
+        if (remaining.isEmpty()) return
+        val title = if (remaining.size == 1) remaining.first().label
+        else "${remaining.first().label} (+${remaining.size - 1})"
+        val total = if (remaining.all { it.bytes > 0 }) remaining.sumOf { it.bytes } else 0
         enqueueTransfer(
             title = title,
-            direction = TransferDirection.UPLOAD,
-            totalBytes = totalSize,
-            totalItems = files.size,
-            retryPayload = { importFiles(files) }
+            direction = direction,
+            totalBytes = total,
+            totalItems = remaining.size,
+            device = device,
+            routes = remaining.map { it.route },
+            retryPayload = { enqueueFileBatch(device, direction, batch, onUpdated) }
         ) { taskId ->
-            var completedRootBytes = 0L
-            for ((index, file) in files.withIndex()) {
-                val destPath = "$targetRemoteBase/${file.name}"
-                if (file.isFile) {
-                    val fileSize = file.length()
-                    transferQueue.updateProgress(
-                        taskId = taskId,
-                        bytesTransferred = completedRootBytes,
-                        totalBytes = totalSize,
-                        completedItems = index,
-                        totalItems = files.size,
-                        currentItemLabel = file.name
-                    )
-                    adbDevicePoller.pushWithProgress(file.canonicalPath, destPath) { percent ->
-                        val currentBytes = completedRootBytes + (fileSize * percent / 100L)
-                        transferQueue.updateProgress(
-                            taskId = taskId,
-                            bytesTransferred = currentBytes,
-                            totalBytes = totalSize,
-                            completedItems = index,
-                            totalItems = files.size,
-                            currentItemLabel = file.name
-                        )
-                    }.collect { }
-                    completedRootBytes += fileSize
-                } else if (file.isDirectory) {
-                    adbDevicePoller.pushDirectoryWithProgress(file, destPath) { curName, doneBytes, _, doneFiles, totalDirFiles ->
-                        transferQueue.updateProgress(
-                            taskId = taskId,
-                            bytesTransferred = completedRootBytes + doneBytes,
-                            totalBytes = totalSize,
-                            completedItems = index,
-                            totalItems = files.size,
-                            currentItemLabel = "$curName ($doneFiles/$totalDirFiles)"
-                        )
-                    }
-                    completedRootBytes += file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val sizes = remaining.map { item ->
+                try {
+                    item.measureBytes()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
             }
-            val firstImportedFileName = files.firstOrNull()?.name
-            if (firstImportedFileName != null && targetRemoteBase == directoryPath) {
-                _state.update { it.copy(highlightedFileName = firstImportedFileName) }
+            val offsets = sizes.runningFold(0L) { bytes, item -> bytes + (item ?: 0L) }
+            val measuredTotal = offsets.last().takeIf { sizes.none { it == null } } ?: 0L
+            transferQueue.updateProgress(taskId, 0L, totalBytes = measuredTotal)
+            val failures = try {
+                batch.run(
+                    ask = { askTransferConflict(it.copy(deviceId = device?.deviceId)) },
+                    progress = { index, item, percent ->
+                        transferQueue.updateProgress(
+                            taskId,
+                            bytesTransferred = offsets[index] + (sizes[index] ?: 0L) * percent / 100,
+                            completedItems = index + if (percent == 100) 1 else 0,
+                            currentItemLabel = item.label,
+                            currentItemPercent = percent.takeIf { it in 1..99 }
+                        )
+                    },
+                    onSkipped = { transferQueue.recordSkipped(taskId) }
+                )
+            } finally {
+                withContext(NonCancellable) { onUpdated() }
             }
-            if (targetRemoteBase == directoryPath) loadFiles()
-            _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.fileImportSuccess))
+            if (failures.isNotEmpty()) {
+                val details = failures.joinToString("\n") { (item, error) -> "${item.label}: ${exportErrorMessage(error)}" }
+                throw IllegalStateException(details)
+            }
         }
     }
 
-    private fun exportFile(
-        fileName: String,
-        destinationPath: String,
+    private fun importFiles(files: List<File>) {
+        if (files.isEmpty()) return
+        val device = transferDevice() ?: return
+        val directory = currentDirectoryPath
+        val operations = adbDevicePoller.filesFor(device)
+        val items = files.map { input ->
+            val source = input.absoluteFile
+            val target = "${directory.trimEnd('/')}/${source.name}"
+            FileTransferItem(
+                TransferRoute(source.absolutePath, target), source.name, source.takeIf { it.isFile }?.length() ?: 0,
+                measureBytes = { source.walkTopDown().onFail { _, error -> throw error }.filter { it.isFile }.sumOf { it.length() } }
+            ) { onConflict, progress ->
+                operations.pushTransfer(source, target, onConflict, AdbTransferProgress(progress)) != null
+            }
+        }
+        enqueueFileBatch(device, TransferDirection.UPLOAD, FileTransferBatch(items)) {
+            refreshTransferredDirectory(device, directory)
+        }
+    }
+
+    fun captureRemoteFile(file: FileItem): RemoteFileTransfer? {
+        val device = transferDevice() ?: return null
+        val state = _state.value
+        return RemoteFileTransfer(
+            device, "${currentDirectoryPath.trimEnd('/')}/${file.fileName}", file.fileName,
+            file.isDir, if (file.isDir) 0L else file.sizeBytes, state.accessMode, state.runAsPackage
+        )
+    }
+
+    private fun exportFile(fileName: String, destinationPath: String, deleteRemoteAfterExport: Boolean = false) {
+        val item = (_state.value.files as? LoadState.Success)?.data?.find { it.fileName == fileName } ?: return
+        val source = captureRemoteFile(item) ?: return
+        enqueueRemoteExports(listOf(source to File(destinationPath).absoluteFile), deleteRemoteAfterExport)
+    }
+
+    fun dropRemoteFile(source: RemoteFileTransfer, destination: File) {
+        enqueueRemoteExports(listOf(source to File(destination, source.fileName).absoluteFile))
+    }
+
+    fun copyDroppedLocalFiles(files: List<File>, destination: File) {
+        if (files.isEmpty()) return
+        val items = files.map { input ->
+            val source = input.absoluteFile
+            val target = File(destination, source.name).absoluteFile
+            FileTransferItem(
+                TransferRoute(source.absolutePath, target.absolutePath), source.name, source.takeIf { it.isFile }?.length() ?: 0
+            ) { onConflict, _ ->
+                copyDroppedFile(source, target) { onConflict(it.absolutePath) } != null
+            }
+        }
+        enqueueFileBatch(null, TransferDirection.LOCAL_COPY, FileTransferBatch(items)) {
+            _effect.emit(FileManagerEffect.LocalFilesChanged)
+        }
+    }
+
+    private fun enqueueRemoteExports(
+        files: List<Pair<RemoteFileTransfer, File>>,
         deleteRemoteAfterExport: Boolean = false
     ) {
-        val fileItem = (_state.value.files as? LoadState.Success)?.data
-            ?.find { it.fileName == fileName }
-        val fileSize = fileItem?.sizeBytes ?: 0L
-        val isDir = fileItem?.isDir == true
-        val srcRemoteDir = directoryPath
-        val srcRemotePath = "$srcRemoteDir/$fileName"
-        val accessMode = _state.value.accessMode
-        val runAsPackage = _state.value.runAsPackage
-        val destination = File(destinationPath).absoluteFile
-        val destinationExistedBefore = destination.exists()
+        if (files.isEmpty()) return
+        val source = files.first().first
+        val items = files.map { (remote, target) -> remoteExportItem(remote, target, deleteRemoteAfterExport) }
+        enqueueFileBatch(source.device, TransferDirection.DOWNLOAD, FileTransferBatch(items)) {
+            _effect.emit(FileManagerEffect.LocalFilesChanged)
+            if (deleteRemoteAfterExport) refreshTransferredDirectory(source.device, source.path.substringBeforeLast('/').ifEmpty { "/" })
+        }
+    }
 
-        enqueueTransfer(
-            title = fileName,
-            direction = TransferDirection.DOWNLOAD,
-            totalBytes = fileSize,
-            retryPayload = { exportFile(fileName, destinationPath, deleteRemoteAfterExport) }
-        ) { taskId ->
-            try {
-                val destinationDirectory = destination.parentFile
-                    ?: throw LocalDestinationException(LocalDestinationFailure.NOT_DIRECTORY, destination)
-                validateLocalDestinationDirectory(destinationDirectory)
-                if (isDir) {
-                    if (accessMode == RemoteAccessMode.STANDARD) {
-                        adbDevicePoller.pullDirectoryWithProgress(srcRemotePath, destination) { curName, doneBytes, totalDirBytes, doneFiles, totalDirFiles ->
-                            transferQueue.updateProgress(
-                                taskId = taskId,
-                                bytesTransferred = doneBytes,
-                                totalBytes = totalDirBytes,
-                                completedItems = doneFiles,
-                                totalItems = totalDirFiles,
-                                currentItemLabel = "$curName ($doneFiles/$totalDirFiles)"
-                            )
-                        }
-                    } else {
-                        adbDevicePoller.pull(srcRemotePath, destinationPath, accessMode, runAsPackage)
-                    }
-                } else {
-                    if (accessMode == RemoteAccessMode.STANDARD) {
-                        adbDevicePoller.pullWithProgress(srcRemotePath, destinationPath) { percent ->
-                            transferQueue.updateProgress(
-                                taskId = taskId,
-                                bytesTransferred = (percent / 100f * fileSize).toLong(),
-                                totalBytes = fileSize
-                            )
-                        }.collect { }
-                    } else {
-                        adbDevicePoller.pull(srcRemotePath, destinationPath, accessMode, runAsPackage)
-                    }
+    private fun remoteExportItem(source: RemoteFileTransfer, target: File, move: Boolean): FileTransferItem {
+        val operations = adbDevicePoller.filesFor(source.device)
+        var committed: File? = null
+        return FileTransferItem(
+            TransferRoute(source.path, target.absolutePath), source.fileName, source.sizeBytes,
+            measureBytes = {
+                if (source.isDirectory) operations.measureDirectory(source.path, source.accessMode, source.runAsPackage)
+                else source.sizeBytes
+            }
+        ) { onConflict, progress ->
+            validateLocalFileName(source.fileName)
+            val published = committed?.takeIf { Files.exists(it.toPath(), NOFOLLOW_LINKS) }
+                ?: stageLocalTransfer(target, source.isDirectory, { onConflict(it.absolutePath) }) { staged ->
+                    operations.pullTransfer(
+                        source.path, staged, source.isDirectory, source.accessMode, source.runAsPackage,
+                        AdbTransferProgress(progress)
+                    )
                 }
-                if (deleteRemoteAfterExport) {
-                    adbDevicePoller.delete(srcRemotePath, accessMode, runAsPackage)
-                    if (srcRemoteDir == directoryPath) loadFiles()
+            if (published == null) {
+                false
+            } else {
+                committed = published
+                if (move) {
+                    currentCoroutineContext().ensureActive()
+                    operations.delete(source.path, source.accessMode, source.runAsPackage)
                 }
-                _effect.emit(FileManagerEffect.LocalFilesChanged)
-            } catch (e: CancellationException) {
-                if (!destinationExistedBefore) destination.deleteRecursively()
-                throw e
-            } catch (e: Exception) {
-                val msg = StringsManager.strings.value.fileExportFailed(exportErrorMessage(e))
-                throw IllegalStateException(msg, e)
+                true
             }
         }
     }
 
-    /**
-     * Synchronous version of exportFile for DND (Drag and Drop).
-     * Called from PlaceholderTransferable.getTransferData() via runBlocking,
-     * running on the AWT DnD thread (not Compose main thread).
-     */
-    suspend fun exportFileSync(fileName: String, destinationPath: String) {
-        val fileSize = (_state.value.files as? LoadState.Success)?.data
-            ?.find { it.fileName == fileName }?.sizeBytes ?: 0L
-        val task = transferQueue.enqueue(title = fileName, direction = TransferDirection.DOWNLOAD, totalBytes = fileSize)
-        transferQueue.markRunning(task.id, totalBytes = fileSize)
-        try {
-            File(destinationPath).absoluteFile.parentFile?.let(::validateLocalDestinationDirectory)
-            val stateSnap = _state.value
-            adbDevicePoller.pull("${directoryPath}/${fileName}", destinationPath, stateSnap.accessMode, stateSnap.runAsPackage)
-            transferQueue.complete(task.id)
-        } catch (e: Exception) {
-            transferQueue.fail(task.id, e.message ?: "Export failed")
-            throw e
+    private fun validateLocalFileName(name: String) {
+        require(name.isNotEmpty() && name != "." && name != ".." && File(name).name == name && !File(name).isAbsolute) {
+            "Invalid local file name: $name"
+        }
+    }
+
+    fun prepareExternalDrag(file: FileItem) {
+        captureRemoteFile(file)?.let(::prepareExternalDrag)
+    }
+
+    private fun prepareExternalDrag(source: RemoteFileTransfer) {
+        val operations = adbDevicePoller.filesFor(source.device)
+        val preparationLabel = StringsManager.strings.value.prepareExternalDrag
+        val title = "$preparationLabel · ${source.fileName}"
+        if (transferTasks.value.any { it.title == title && it.deviceId == source.device.deviceId && !it.isTerminal }) return
+        enqueueTransfer(
+            title = title,
+            direction = TransferDirection.DOWNLOAD,
+            totalBytes = source.sizeBytes,
+            device = source.device,
+            routes = listOf(TransferRoute(source.path, preparationLabel)),
+            retryPayload = { prepareExternalDrag(source) }
+        ) { taskId ->
+            validateLocalFileName(source.fileName)
+            val directory = Files.createTempDirectory("afm-drag-")
+            val destination = File(directory.toFile(), source.fileName)
+            var ready = false
+            try {
+                operations.pullTransfer(
+                    source.path, destination, source.isDirectory, source.accessMode, source.runAsPackage
+                ) { percent -> transferQueue.updateProgress(taskId, source.sizeBytes * percent / 100) }
+                _preparedDragFiles.update { it + (source to destination) }
+                ready = true
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        kotlinx.coroutines.delay(15 * 60_000L)
+                    } finally {
+                        _preparedDragFiles.update { files -> if (files[source] == destination) files - source else files }
+                        runCatching { model.deleteLocalTransferTree(directory) }
+                    }
+                }
+                _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.externalDragReady))
+            } finally {
+                if (!ready) runCatching { model.deleteLocalTransferTree(directory) }
+            }
         }
     }
 
     private fun launchTransfer(block: suspend CoroutineScope.() -> Unit) {
         transferJob?.cancel()
-        val job = viewModelScope.launch(Dispatchers.IO, block = block)
+        val job = deviceScope.launch(Dispatchers.IO, block = block)
         transferJob = job
         job.invokeOnCompletion {
             if (transferJob === job) transferJob = null
@@ -769,6 +926,12 @@ class FileManagerViewModel(
         }
     }
 
+    private suspend fun refreshTransferredDirectory(device: AdbDevice, directory: String) {
+        withContext(Dispatchers.Main) {
+            if (fileDevice?.deviceId == device.deviceId && currentDirectoryPath == directory) loadFiles()
+        }
+    }
+
     private fun exportErrorMessage(error: Exception): String {
         if (error !is LocalDestinationException) return error.message.orEmpty()
         val path = error.directory.absolutePath
@@ -782,7 +945,7 @@ class FileManagerViewModel(
     private fun deleteFile(fileName: String) {
         val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, pendingDeleteFile = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.delete("${directoryPath}/${fileName}", stateSnap.accessMode, stateSnap.runAsPackage)
                 loadFiles()
@@ -823,14 +986,14 @@ class FileManagerViewModel(
             _directoryList.add(directoryName)
         }
 
-        AppSettings.lastRemoteDir = currentDirectoryPath
+        rememberRemoteDirectory()
         loadFiles()
-        checkCurrentPathBookmarked()
+        refreshVisibleBookmarks()
     }
 
     private fun navigateToPathIndex(index: Int) {
         if (index < -1 || index >= _directoryList.size) {
-            viewModelScope.launch {
+            deviceScope.launch {
                 _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.pathInvalidIndex))
             }
             return
@@ -843,20 +1006,20 @@ class FileManagerViewModel(
                 if (!removeLastDirectory()) break
             }
         }
-        AppSettings.lastRemoteDir = currentDirectoryPath
+        rememberRemoteDirectory()
         loadFiles()
-        checkCurrentPathBookmarked()
+        refreshVisibleBookmarks()
     }
 
     private fun navigateUp() {
         val previous = currentDirectoryPath
         if (removeLastDirectory()) {
             recordHistoryBeforeChange(previous)
-            AppSettings.lastRemoteDir = currentDirectoryPath
+            rememberRemoteDirectory()
             loadFiles()
-            checkCurrentPathBookmarked()
+            refreshVisibleBookmarks()
         } else {
-            viewModelScope.launch(Dispatchers.IO) {
+            deviceScope.launch(Dispatchers.IO) {
                 _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.pathAlreadyRoot))
             }
         }
@@ -864,7 +1027,7 @@ class FileManagerViewModel(
 
     private fun changeFileEncoding(encoding: String) {
         if (!Charset.isSupported(encoding)) {
-            viewModelScope.launch {
+            deviceScope.launch {
                 _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.editorUnsupportedEncoding(encoding)))
             }
             return
@@ -872,7 +1035,7 @@ class FileManagerViewModel(
         val currentFileName = _state.value.fileName ?: return
         _state.update { it.copy(fileEncoding = encoding, operationInProgress = true) }
         val tempFile = File.createTempFile("redecode_", ".tmp")
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.pull("${directoryPath}/${currentFileName}", tempFile.absolutePath)
                 val content = tempFile.readText(Charset.forName(encoding))
@@ -898,26 +1061,35 @@ class FileManagerViewModel(
     }
 
     private fun loadFiles() {
-        val stateSnap = _state.value
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch {
+            val device = transferDevice() ?: return@launch
+            val path = currentDirectoryPath
+            val stateSnap = _state.value
+            loadFilesJob?.cancel()
+            loadFilesJob = coroutineContext[Job]
             _state.update { it.copy(files = LoadState.Loading) }
             try {
-                val result = adbDevicePoller.loadFiles(
-                    directoryPath = directoryPath,
-                    showHiddenFiles = AppSettings.showHiddenFiles,
-                    accessMode = stateSnap.accessMode,
-                    runAsPackage = stateSnap.runAsPackage
-                )
-                val list = FileUtils.parseStatOutput(result)
-                if (list.isEmpty()) {
-                    _state.update { it.copy(files = LoadState.Empty) }
-                } else {
+                val list = withContext(Dispatchers.IO) {
+                    val result = adbDevicePoller.filesFor(device).loadFiles(
+                        directoryPath = path,
+                        showHiddenFiles = AppSettings.showHiddenFiles,
+                        accessMode = stateSnap.accessMode,
+                        runAsPackage = stateSnap.runAsPackage
+                    )
+                    FileUtils.parseStatOutput(result)
+                }
+                if (transferDevice()?.deviceId == device.deviceId && currentDirectoryPath == path) {
                     _state.update { state ->
-                        state.copy(files = LoadState.Success(FileUtils.sortFiles(list, state.sortType)))
+                        state.copy(files = if (list.isEmpty()) LoadState.Empty
+                        else LoadState.Success(FileUtils.sortFiles(list, state.sortType)))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _state.update { it.copy(files = LoadState.Error(e)) }
+                if (transferDevice()?.deviceId == device.deviceId && currentDirectoryPath == path) {
+                    _state.update { it.copy(files = LoadState.Error(e)) }
+                }
             }
         }
     }
@@ -925,7 +1097,7 @@ class FileManagerViewModel(
     private fun saveFile(newContent: String) {
         val currentFileName = _state.value.fileName ?: return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val tempFile = File.createTempFile("save_", ".tmp")
                 try {
@@ -956,7 +1128,7 @@ class FileManagerViewModel(
     private fun createDirectory(dirName: String) {
         val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, showCreateDirectoryDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.createDirectory(directoryPath, dirName, stateSnap.accessMode, stateSnap.runAsPackage)
                 _state.update { it.copy(highlightedFileName = dirName) }
@@ -972,7 +1144,7 @@ class FileManagerViewModel(
 
     private fun createFile(fileName: String, content: String) {
         _state.update { it.copy(operationInProgress = true, showCreateFileDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.createFile(directoryPath, fileName, content)
                 _state.update { it.copy(highlightedFileName = fileName) }
@@ -989,7 +1161,7 @@ class FileManagerViewModel(
     private fun renameFile(oldName: String, newName: String) {
         val stateSnap = _state.value
         _state.update { it.copy(operationInProgress = true, pendingRenameFile = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.renameFile(directoryPath, oldName, newName, stateSnap.accessMode, stateSnap.runAsPackage)
                 _state.update { it.copy(highlightedFileName = newName) }
@@ -1005,7 +1177,7 @@ class FileManagerViewModel(
 
     private fun installApk(fileName: String) {
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val filePath = "${directoryPath}/$fileName"
                 val result = adbDevicePoller.installApk(filePath)
@@ -1025,7 +1197,7 @@ class FileManagerViewModel(
 
     private fun copyFile(fileName: String, destPath: String) {
         _state.update { it.copy(operationInProgress = true, showCopyMoveDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.copyFile("${directoryPath}/$fileName", destPath)
                 loadFiles()
@@ -1040,7 +1212,7 @@ class FileManagerViewModel(
 
     private fun moveFile(fileName: String, destPath: String) {
         _state.update { it.copy(operationInProgress = true, showCopyMoveDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.moveFile("${directoryPath}/$fileName", destPath)
                 loadFiles()
@@ -1101,7 +1273,7 @@ class FileManagerViewModel(
         _state.update {
             it.copy(operationInProgress = true, pendingDeleteFile = null, pendingBatchDeleteFiles = emptySet())
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val failures = mutableListOf<String>()
             for (fileName in files) {
                 try {
@@ -1114,11 +1286,11 @@ class FileManagerViewModel(
                 loadFiles()
                 if (failures.isEmpty()) {
                     _state.update { it.copy(selectedFiles = emptySet(), selectionMode = false) }
-                    _effect.emit(FileManagerEffect.ShowSuccessTips("已删除 ${files.size} 个项目"))
+                    _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.deletedItems} · ${files.size}"))
                 } else {
                     _state.update { it.copy(selectedFiles = failures.toSet()) }
                     _effect.emit(FileManagerEffect.ShowErrorTips(
-                        "已删除 ${files.size - failures.size} 个项目，${failures.size} 个失败：${failures.joinToString()}"
+                        "${strings.deletedItems} · ${files.size - failures.size}. ${strings.failedItems} · ${failures.joinToString()}"
                     ))
                 }
             } finally {
@@ -1128,104 +1300,23 @@ class FileManagerViewModel(
     }
 
     private fun batchExportFiles(destinationPath: String, deleteRemoteAfterExport: Boolean = false) {
-        val files = _state.value.selectedFiles.toList()
-        if (files.isEmpty() || destinationPath.isBlank()) return
-        val fileMetadata = (_state.value.files as? LoadState.Success)?.data
-            ?.associateBy { it.fileName }
-            .orEmpty()
-        val srcRemoteDir = directoryPath
-        val accessMode = _state.value.accessMode
-        val runAsPackage = _state.value.runAsPackage
-        val totalSize = files.sumOf { fileMetadata[it]?.sizeBytes ?: 0L }
-        val title = if (files.size == 1) files.first() else "${files.first()} (+${files.size - 1})"
-        _state.update { it.copy(selectedFiles = emptySet(), selectionMode = false) }
-
-        enqueueTransfer(
-            title = title,
-            direction = TransferDirection.DOWNLOAD,
-            totalBytes = totalSize,
-            totalItems = files.size,
-            retryPayload = {
-                _state.update { it.copy(selectedFiles = files.toSet()) }
-                batchExportFiles(destinationPath, deleteRemoteAfterExport)
-            }
-        ) { taskId ->
-            val destinationDirectory = File(destinationPath).absoluteFile
-            try {
-                validateLocalDestinationDirectory(destinationDirectory)
-            } catch (error: LocalDestinationException) {
-                throw IllegalStateException(
-                    StringsManager.strings.value.fileExportFailed(exportErrorMessage(error)),
-                    error
-                )
-            }
-            val failures = mutableListOf<String>()
-            var completedRootBytes = 0L
-            for ((index, fileName) in files.withIndex()) {
-                val sizeBytes = fileMetadata[fileName]?.sizeBytes ?: 0L
-                val destFile = File(destinationDirectory, fileName)
-                val destinationExistedBefore = destFile.exists()
-                try {
-                    val srcPath = "$srcRemoteDir/$fileName"
-                    if (fileMetadata[fileName]?.isDir == true) {
-                        if (accessMode == RemoteAccessMode.STANDARD) {
-                            adbDevicePoller.pullDirectoryWithProgress(srcPath, destFile) { curName, doneBytes, _, doneFiles, totalDirFiles ->
-                                transferQueue.updateProgress(
-                                    taskId = taskId,
-                                    bytesTransferred = completedRootBytes + doneBytes,
-                                    totalBytes = totalSize,
-                                    completedItems = index,
-                                    totalItems = files.size,
-                                    currentItemLabel = "$curName ($doneFiles/$totalDirFiles)"
-                                )
-                            }
-                        } else {
-                            adbDevicePoller.pull(srcPath, destFile.absolutePath, accessMode, runAsPackage)
-                        }
-                    } else {
-                        if (accessMode == RemoteAccessMode.STANDARD) {
-                            adbDevicePoller.pullWithProgress(srcPath, destFile.absolutePath) { percent ->
-                                transferQueue.updateProgress(
-                                    taskId = taskId,
-                                    bytesTransferred = completedRootBytes + (sizeBytes * percent / 100L),
-                                    totalBytes = totalSize,
-                                    completedItems = index,
-                                    totalItems = files.size,
-                                    currentItemLabel = fileName
-                                )
-                            }.collect { }
-                        } else {
-                            adbDevicePoller.pull(srcPath, destFile.absolutePath, accessMode, runAsPackage)
-                        }
-                    }
-                    completedRootBytes += sizeBytes
-                    if (deleteRemoteAfterExport) {
-                        adbDevicePoller.delete(srcPath, accessMode, runAsPackage)
-                    }
-                } catch (e: CancellationException) {
-                    if (!destinationExistedBefore) destFile.deleteRecursively()
-                    throw e
-                } catch (_: Exception) {
-                    failures += fileName
-                }
-            }
-            if (failures.size < files.size) {
-                if (deleteRemoteAfterExport && srcRemoteDir == directoryPath) loadFiles()
-                _effect.emit(FileManagerEffect.LocalFilesChanged)
-            }
-            if (failures.isEmpty()) {
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已导出 ${files.size} 个项目"))
-            } else {
-                throw IllegalStateException("已导出 ${files.size - failures.size} 个项目，${failures.size} 个失败：${failures.joinToString()}")
-            }
+        val state = _state.value
+        if (state.selectedFiles.isEmpty() || destinationPath.isBlank()) return
+        val directory = File(destinationPath).absoluteFile
+        val items = (state.files as? LoadState.Success)?.data.orEmpty().mapNotNull { file ->
+            if (file.fileName !in state.selectedFiles) return@mapNotNull null
+            captureRemoteFile(file)?.let { it to File(directory, it.fileName) }
         }
+        if (items.isEmpty()) return
+        _state.update { it.copy(selectedFiles = emptySet(), selectionMode = false) }
+        enqueueRemoteExports(items, deleteRemoteAfterExport)
     }
 
     private fun batchCopyMoveTo(destinationPath: String, move: Boolean) {
         val files = _state.value.selectedFiles.toList()
         if (files.isEmpty() || destinationPath.isBlank()) return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val failures = mutableListOf<String>()
             for (fileName in files) {
                 try {
@@ -1246,14 +1337,14 @@ class FileManagerViewModel(
                     _state.update { it.copy(selectedFiles = emptySet(), selectionMode = false) }
                     _effect.emit(
                         FileManagerEffect.ShowSuccessTips(
-                            if (move) "已移动 $completed 个项目" else "已复制 $completed 个项目"
+                            "${if (move) strings.movedItems else strings.copiedItems} · $completed"
                         )
                     )
                 } else {
                     _state.update { it.copy(selectedFiles = failures.toSet()) }
                     _effect.emit(
                         FileManagerEffect.ShowErrorTips(
-                            "已${if (move) "移动" else "复制"} $completed 个项目，${failures.size} 个失败：${failures.joinToString()}"
+                            "${if (move) strings.movedItems else strings.copiedItems} · $completed. ${strings.failedItems} · ${failures.joinToString()}"
                         )
                     )
                 }
@@ -1283,7 +1374,7 @@ class FileManagerViewModel(
                 appList = emptyList()
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val packages = adbDevicePoller.getInstalledPackages(filter).sorted()
                 val (systemSet, disabledSet) = adbDevicePoller.getPackageFlags()
@@ -1313,7 +1404,7 @@ class FileManagerViewModel(
         val requestKey = "${if (includeIcon) "icon" else "label"}:$packageName"
         if (packageName.isBlank() || !appDetailsRequested.add(requestKey)) return
         val existing = _state.value.appList.firstOrNull { it.packageName == packageName }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val appInfo = try {
                 val semaphore = if (includeIcon) appIconSemaphore else appLabelSemaphore
                 semaphore.withPermit {
@@ -1341,6 +1432,8 @@ class FileManagerViewModel(
                     versionCode = if (appInfo.versionCode > 0L) appInfo.versionCode else cached.versionCode,
                     apkSizeBytes = if (appInfo.apkSizeBytes > 0L) appInfo.apkSizeBytes else cached.apkSizeBytes,
                     apkPath = appInfo.apkPath.ifEmpty { cached.apkPath },
+                    installSource = appInfo.installSource ?: cached.installSource,
+                    requestedPermissions = appInfo.requestedPermissions ?: cached.requestedPermissions,
                     isSystemApp = existing?.isSystemApp ?: appInfo.isSystemApp,
                     isEnabled = existing?.isEnabled ?: appInfo.isEnabled
                 ) ?: appInfo
@@ -1356,7 +1449,9 @@ class FileManagerViewModel(
                                 versionName = appInfo.versionName.ifEmpty { current.versionName },
                                 versionCode = if (appInfo.versionCode > 0L) appInfo.versionCode else current.versionCode,
                                 apkSizeBytes = if (appInfo.apkSizeBytes > 0L) appInfo.apkSizeBytes else current.apkSizeBytes,
-                                apkPath = appInfo.apkPath.ifEmpty { current.apkPath }
+                                apkPath = appInfo.apkPath.ifEmpty { current.apkPath },
+                                installSource = appInfo.installSource ?: current.installSource,
+                                requestedPermissions = appInfo.requestedPermissions ?: current.requestedPermissions
                             )
                         } else current
                     }
@@ -1368,7 +1463,7 @@ class FileManagerViewModel(
     private fun uninstallApp(packageName: String) {
         if (packageName.isBlank()) return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.uninstallApp(packageName)
                 appInfoCache.remove(packageName)
@@ -1385,7 +1480,7 @@ class FileManagerViewModel(
     private fun batchUninstallApps(packageNames: List<String>) {
         if (packageNames.isEmpty()) return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val failures = mutableListOf<String>()
             packageNames.forEach { pkg ->
                 try {
@@ -1403,9 +1498,9 @@ class FileManagerViewModel(
                 )
             }
             if (failures.isEmpty()) {
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已卸载 ${succeeded.size} 个应用"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.appUninstalled} · ${succeeded.size}"))
             } else {
-                _effect.emit(FileManagerEffect.ShowErrorTips("部分卸载失败: ${failures.joinToString()}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.appUninstallFailed}: ${failures.joinToString()}"))
             }
         }
     }
@@ -1413,7 +1508,7 @@ class FileManagerViewModel(
     private fun setAppEnabled(packageName: String, enabled: Boolean) {
         if (packageName.isBlank()) return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.setAppEnabled(packageName, enabled)
                 appInfoCache[packageName]?.let { cached ->
@@ -1426,9 +1521,9 @@ class FileManagerViewModel(
                         }
                     )
                 }
-                _effect.emit(FileManagerEffect.ShowSuccessTips(if (enabled) "已启用 $packageName" else "已停用 $packageName"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${if (enabled) strings.appEnabled else strings.appDisabled}: $packageName"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: "操作失败"))
+                _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: strings.actionFailed))
             } finally {
                 _state.update { it.copy(operationInProgress = false) }
             }
@@ -1437,68 +1532,47 @@ class FileManagerViewModel(
 
     private fun backupApk(packageName: String, destinationPath: String) {
         if (packageName.isBlank() || destinationPath.isBlank()) return
-        val apkSize = _state.value.appList.firstOrNull { it.packageName == packageName }?.apkSizeBytes ?: 0L
-        val destinationExistedBefore = File(destinationPath).exists()
-        enqueueTransfer(
-            title = "$packageName.apk",
-            direction = TransferDirection.BACKUP_APK,
-            totalBytes = apkSize,
-            retryPayload = { backupApk(packageName, destinationPath) }
-        ) { taskId ->
-            try {
-                adbDevicePoller.backupApk(packageName, destinationPath) { pct ->
-                    transferQueue.updateProgress(taskId, (pct / 100f * apkSize).toLong(), totalBytes = apkSize)
-                }
-                _effect.emit(FileManagerEffect.ShowSuccessTips("Backup saved"))
-            } catch (e: CancellationException) {
-                if (!destinationExistedBefore) File(destinationPath).deleteRecursively()
-                throw e
-            }
-        }
+        enqueueApkBackups(listOf(packageName to File(destinationPath).absoluteFile))
     }
 
     private fun batchBackupApks(packageNames: List<String>, destinationDirectory: String) {
         if (packageNames.isEmpty() || destinationDirectory.isBlank()) return
-        val destDir = File(destinationDirectory)
-        val totalSize = packageNames.sumOf { pkg ->
-            _state.value.appList.firstOrNull { it.packageName == pkg }?.apkSizeBytes ?: 0L
-        }
-        enqueueTransfer(
-            title = "${packageNames.first()}.apk (+${packageNames.size - 1})",
-            direction = TransferDirection.BACKUP_APK,
-            totalBytes = totalSize,
-            totalItems = packageNames.size
-        ) { taskId ->
-            validateLocalDestinationDirectory(destDir)
-            var doneBytes = 0L
-            packageNames.forEachIndexed { idx, pkg ->
-                val appSize = _state.value.appList.firstOrNull { it.packageName == pkg }?.apkSizeBytes ?: 0L
-                val destFile = File(destDir, "$pkg.apk")
-                adbDevicePoller.backupApk(pkg, destFile.absolutePath) { pct ->
-                    transferQueue.updateProgress(
-                        taskId = taskId,
-                        bytesTransferred = doneBytes + (appSize * pct / 100L),
-                        totalBytes = totalSize,
-                        completedItems = idx,
-                        totalItems = packageNames.size,
-                        currentItemLabel = "$pkg.apk"
-                    )
-                }
-                doneBytes += appSize
+        val directory = File(destinationDirectory).absoluteFile
+        enqueueApkBackups(packageNames.map { it to File(directory, "$it.apk") })
+    }
+
+    private fun enqueueApkBackups(backups: List<Pair<String, File>>) {
+        val device = transferDevice() ?: return
+        val operations = adbDevicePoller.filesFor(device)
+        val apps = _state.value.appList.associateBy { it.packageName }
+        val items = backups.map { (packageName, target) ->
+            val app = apps[packageName]
+            var path = app?.apkPath?.takeIf { it.isNotBlank() }
+            FileTransferItem(
+                TransferRoute(path ?: packageName, target.absolutePath), "$packageName.apk", app?.apkSizeBytes ?: 0
+            ) { onConflict, progress ->
+                stageLocalTransfer(target, false, { onConflict(it.absolutePath) }) { staged ->
+                    val sourcePath = path ?: operations.getAppApkPath(packageName)
+                        ?: error("APK path not found for $packageName")
+                    path = sourcePath
+                    operations.pullTransfer(sourcePath, staged, false, RemoteAccessMode.STANDARD, "", AdbTransferProgress(progress))
+                } != null
             }
+        }
+        enqueueFileBatch(device, TransferDirection.BACKUP_APK, FileTransferBatch(items)) {
             _effect.emit(FileManagerEffect.LocalFilesChanged)
-            _effect.emit(FileManagerEffect.ShowSuccessTips("已备份 ${packageNames.size} 个 APK"))
         }
     }
 
     private fun inspectLocalApk(file: File) {
+        val device = transferDevice() ?: return
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
-                val preview = ApkInspector.inspectLocalPackage(file)
+                val preview = inspectApkForDevice(file, device)
                 _state.update { it.copy(pendingApkPreview = preview) }
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("解析 APK 失败: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${StringsManager.strings.value.apkInspectFailed}: ${e.message.orEmpty()}"))
             } finally {
                 _state.update { it.copy(operationInProgress = false) }
             }
@@ -1506,31 +1580,45 @@ class FileManagerViewModel(
     }
 
     private fun inspectRemoteApk(fileName: String) {
+        val device = transferDevice() ?: return
+        val state = _state.value
         val remotePath = "${directoryPath}/$fileName"
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val tempDir = File(System.getProperty("java.io.tmpdir"), "afm_apk_inspect").apply { mkdirs() }
-            val tempApk = File(tempDir, fileName)
+        deviceScope.launch(Dispatchers.IO) {
+            val tempDir = Files.createTempDirectory("afm-apk-inspect-").toFile().apply { deleteOnExit() }
+            val tempApk = File(tempDir, fileName).apply { deleteOnExit() }
             try {
-                adbDevicePoller.pull(remotePath, tempApk.absolutePath)
-                val preview = ApkInspector.inspectLocalPackage(tempApk)
+                adbDevicePoller.filesFor(device).pull(remotePath, tempApk.absolutePath, state.accessMode, state.runAsPackage)
+                val preview = inspectApkForDevice(tempApk, device)
                 _state.update { it.copy(pendingApkPreview = preview) }
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("解析 APK 失败: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${StringsManager.strings.value.apkInspectFailed}: ${e.message.orEmpty()}"))
             } finally {
                 _state.update { it.copy(operationInProgress = false) }
             }
         }
     }
 
+    private suspend fun inspectApkForDevice(file: File, device: AdbDevice): model.ApkPreviewInfo {
+        val preview = ApkInspector.inspectLocalPackage(file)
+        val permissions = if (preview.packageName.isNotBlank()) {
+            _state.value.appList.firstOrNull { it.packageName == preview.packageName }?.requestedPermissions
+                ?: adbDevicePoller.filesFor(device).getAppInfo(preview.packageName, includeIcon = false).requestedPermissions
+        } else null
+        return preview.copy(installedPermissions = permissions)
+    }
+
     private fun installLocalApk(file: File) {
+        val device = transferDevice() ?: return
+        val operations = adbDevicePoller.filesFor(device)
         _state.update { it.copy(pendingApkPreview = null) }
         enqueueTransfer(
             title = file.name,
             direction = TransferDirection.UPLOAD,
-            totalBytes = file.length()
+            totalBytes = file.length(),
+            device = device
         ) { taskId ->
-            adbDevicePoller.installLocalPackage(file) { pct ->
+            operations.installLocalPackage(file) { pct ->
                 transferQueue.updateProgress(
                     taskId = taskId,
                     bytesTransferred = file.length() * pct / 100L,
@@ -1539,65 +1627,66 @@ class FileManagerViewModel(
                 )
             }
             _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.apkInstallSuccess))
-            if (_state.value.showAppManager) {
+            if (fileDevice?.deviceId == device.deviceId && _state.value.showAppManager) {
+                appInfoCache.clear()
                 loadInstalledApps(_state.value.appListFilter, openDialog = false)
             }
         }
     }
 
     private fun launchApp(packageName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.launchApp(packageName)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已发送启动指令: $packageName"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.appLaunchSent}: $packageName"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("启动失败: ${e.message}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.appLaunchFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
 
     private fun forceStopApp(packageName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.forceStopApp(packageName)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已强制停止: $packageName"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.appStopped}: $packageName"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("停止失败: ${e.message}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.appStopFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
 
     private fun clearAppData(packageName: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.clearAppData(packageName)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已清除数据与缓存: $packageName"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.appDataCleared}: $packageName"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("清除数据失败: ${e.message}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.appClearFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
 
     private fun loadDeviceInfo() {
         _state.update { it.copy(isDeviceInfoLoading = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val info = adbDevicePoller.getDeviceDetailedInfo()
                 _state.update { it.copy(detailedDeviceInfo = info, isDeviceInfoLoading = false) }
             } catch (e: Exception) {
                 _state.update { it.copy(isDeviceInfoLoading = false) }
-                _effect.emit(FileManagerEffect.ShowErrorTips("获取设备信息失败: ${e.message}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.loadDeviceInfoFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
 
     private fun rebootDevice(mode: model.RebootMode) {
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.rebootDevice(mode)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已执行${mode.displayName}"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips(strings.rebootRequested))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("重启失败: ${e.message}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.rebootFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
@@ -1606,7 +1695,7 @@ class FileManagerViewModel(
 
     private fun takeScreenshot() {
         _state.update { it.copy(operationInProgress = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val sdf = java.text.SimpleDateFormat("yyyyMMdd_HHmmss")
                 val timestamp = sdf.format(java.util.Date())
@@ -1614,9 +1703,9 @@ class FileManagerViewModel(
                 val destFile = java.io.File(exportDir, "screenshot_$timestamp.png")
                 adbDevicePoller.takeScreenshot(destFile.absolutePath)
                 _effect.emit(FileManagerEffect.LocalFilesChanged)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("Screenshot saved: ${destFile.name}"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.screenshotSaved}: ${destFile.name}"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: "Screenshot failed"))
+                _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: strings.screenshotFailed))
             } finally {
                 _state.update { it.copy(operationInProgress = false) }
             }
@@ -1624,39 +1713,56 @@ class FileManagerViewModel(
     }
 
     private fun toggleScreenRecord() {
-        if (_state.value.isRecordingScreen) {
-            val remotePath = activeScreenRecordRemotePath ?: return
-            _state.update { it.copy(isRecordingScreen = false, operationInProgress = true) }
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss").format(java.util.Date())
-                    val destFile = File(AppSettings.getExportDirectory(), "screenrecord_$timestamp.mp4")
-                    adbDevicePoller.stopScreenRecordAndPull(remotePath, destFile.absolutePath)
-                    _effect.emit(FileManagerEffect.LocalFilesChanged)
-                    _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.screenRecordSaved(destFile.name)))
-                } catch (e: Exception) {
-                    _effect.emit(FileManagerEffect.ShowErrorTips("录屏保存失败: ${e.message ?: ""}"))
-                } finally {
-                    activeScreenRecordRemotePath = null
-                    screenRecordJob = null
-                    _state.update { it.copy(operationInProgress = false) }
-                }
-            }
+        val device = transferDevice() ?: return
+        stopScreenRecording?.let {
+            it.complete(Unit)
             return
         }
-
-        val remotePath = "/data/local/tmp/afm_rec_${System.currentTimeMillis()}.mp4"
-        activeScreenRecordRemotePath = remotePath
+        val operations = adbDevicePoller.filesFor(device)
+        val stop = CompletableDeferred<Unit>()
+        stopScreenRecording = stop
         _state.update { it.copy(isRecordingScreen = true) }
+        val remotePath = "/data/local/tmp/afm_record_${java.util.UUID.randomUUID()}.mp4"
         screenRecordJob = viewModelScope.launch(Dispatchers.IO) {
+            val strings = StringsManager.strings.value
+            var pid: Int? = null
             try {
-                adbDevicePoller.startScreenRecord(remotePath)
-            } catch (_: CancellationException) {
-                // Stopped by user
-            } catch (e: Exception) {
-                _state.update { it.copy(isRecordingScreen = false) }
-                activeScreenRecordRemotePath = null
-                _effect.emit(FileManagerEffect.ShowErrorTips("录屏失败: ${e.message ?: ""}"))
+                pid = operations.startScreenRecord(remotePath)
+                kotlinx.coroutines.delay(300)
+                var stopSent = false
+                while (operations.isScreenRecorderRunning(pid, remotePath)) {
+                    if (stop.isCompleted && !stopSent) {
+                        operations.requestScreenRecordStop(pid, remotePath)
+                        stopSent = true
+                    }
+                    kotlinx.coroutines.delay(350)
+                }
+                val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS").format(java.util.Date())
+                val destination = File(AppSettings.getExportDirectory(), "screenrecord_$timestamp.mp4")
+                val saved = stageLocalTransfer(destination, false, { TransferConflictAction.KEEP_BOTH }) { staged ->
+                    operations.pull(remotePath, staged.absolutePath)
+                    check(staged.length() > 0L) { strings.screenRecordFailed }
+                }
+                if (saved != null) {
+                    _effect.emit(FileManagerEffect.LocalFilesChanged)
+                    _effect.emit(FileManagerEffect.ShowSuccessTips(strings.screenRecordSaved(saved.name)))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.screenRecordFailed}: ${error.message.orEmpty()}"))
+            } finally {
+                withContext(NonCancellable) {
+                    pid?.let { runCatching { operations.requestScreenRecordStop(it, remotePath) } }
+                    runCatching { operations.delete(remotePath) }
+                    withContext(Dispatchers.Main) {
+                        if (stopScreenRecording === stop) {
+                            stopScreenRecording = null
+                            screenRecordJob = null
+                            _state.update { it.copy(isRecordingScreen = false) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1665,13 +1771,14 @@ class FileManagerViewModel(
 
     private fun pushClipboard(text: String) {
         if (text.isBlank()) return
-        _state.update { it.copy(operationInProgress = true, showClipboardDialog = false) }
-        viewModelScope.launch(Dispatchers.IO) {
+        clipboardReadJob?.cancel()
+        _state.update { it.copy(operationInProgress = true, showClipboardDialog = false, isReadingClipboard = false, clipboardReadText = null) }
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 adbDevicePoller.pushClipboard(text)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已写入设备剪贴板"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips(strings.clipboardSent))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("写入设备剪贴板失败：${e.message ?: "未知错误"}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.clipboardSendFailed}: ${e.message.orEmpty()}"))
             } finally {
                 _state.update { it.copy(operationInProgress = false) }
             }
@@ -1679,17 +1786,19 @@ class FileManagerViewModel(
     }
 
     private fun readClipboard() {
-        _state.update { it.copy(isReadingClipboard = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        val device = transferDevice() ?: return
+        if (clipboardReadJob?.isActive == true) return
+        val operations = adbDevicePoller.filesFor(device)
+        _state.update { it.copy(isReadingClipboard = true, clipboardReadText = null) }
+        clipboardReadJob = deviceScope.launch(Dispatchers.IO) {
             try {
-                val content = adbDevicePoller.readClipboardAttempt()
+                val content = operations.readClipboardAttempt()
                 _state.update { it.copy(isReadingClipboard = false, clipboardReadText = content) }
-                if (content == null) {
-                    _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.clipboardReadUnavailable))
-                }
-            } catch (e: Exception) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 _state.update { it.copy(isReadingClipboard = false) }
-                _effect.emit(FileManagerEffect.ShowErrorTips(StringsManager.strings.value.clipboardReadUnavailable))
+                _effect.emit(FileManagerEffect.ShowErrorTips(error.message ?: StringsManager.strings.value.clipboardReadUnavailable))
             }
         }
     }
@@ -1709,7 +1818,7 @@ class FileManagerViewModel(
                 isPreviewImageLoading = true
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val tempFile = File.createTempFile("preview_", ".tmp")
             try {
                 val fullPath = if (directoryPath.isEmpty()) fileName else "$directoryPath/$fileName"
@@ -1723,7 +1832,7 @@ class FileManagerViewModel(
             } catch (e: Exception) {
                 tempFile.delete()
                 _state.update { it.copy(isPreviewImageLoading = false) }
-                _effect.emit(FileManagerEffect.ShowErrorTips("无法预览图片: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.imagePreviewFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
@@ -1751,7 +1860,7 @@ class FileManagerViewModel(
                 isArchivePreviewLoading = true
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             val tempFile = File.createTempFile("archive_", ".zip")
             try {
                 val fullPath = if (directoryPath.isEmpty()) fileName else "$directoryPath/$fileName"
@@ -1767,7 +1876,7 @@ class FileManagerViewModel(
             } catch (e: Exception) {
                 tempFile.delete()
                 _state.update { it.copy(isArchivePreviewLoading = false) }
-                _effect.emit(FileManagerEffect.ShowErrorTips("无法解析压缩包: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.archiveReadFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
@@ -1787,13 +1896,13 @@ class FileManagerViewModel(
 
     private fun extractArchiveEntry(entryName: String) {
         val archiveFile = _state.value.archivePreviewFile ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val extracted = ArchiveUtils.extractEntry(archiveFile, entryName, AppSettings.getExportDirectory())
                 _effect.emit(FileManagerEffect.LocalFilesChanged)
-                _effect.emit(FileManagerEffect.ShowSuccessTips("已解压: ${extracted.name}"))
+                _effect.emit(FileManagerEffect.ShowSuccessTips("${strings.archiveExtracted}: ${extracted.name}"))
             } catch (e: Exception) {
-                _effect.emit(FileManagerEffect.ShowErrorTips("解压失败: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.archiveExtractFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
@@ -1808,7 +1917,7 @@ class FileManagerViewModel(
         }
         val stateSnap = _state.value
         _state.update { it.copy(isRecursiveSearching = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        deviceScope.launch(Dispatchers.IO) {
             try {
                 val raw = adbDevicePoller.searchFiles(
                     directoryPath = directoryPath,
@@ -1825,7 +1934,7 @@ class FileManagerViewModel(
                 }
             } catch (e: Exception) {
                 _state.update { it.copy(isRecursiveSearching = false) }
-                _effect.emit(FileManagerEffect.ShowErrorTips("搜索失败: ${e.message ?: ""}"))
+                _effect.emit(FileManagerEffect.ShowErrorTips("${strings.searchFailed}: ${e.message.orEmpty()}"))
             }
         }
     }
@@ -1852,8 +1961,8 @@ class FileManagerViewModel(
 
     private fun startScreenMirror() {
         val deviceId = adbDevicePoller.currentDevice.value?.deviceId ?: run {
-            viewModelScope.launch {
-                _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("未找到已连接的设备，请先连接 Android 设备"))
+            deviceScope.launch {
+                _effect.emit(view.effect.FileManagerEffect.ShowErrorTips(strings.deviceNotConnected))
             }
             return
         }
@@ -1862,16 +1971,16 @@ class FileManagerViewModel(
         val customPath = model.AppSettings.scrcpyCustomPath.trim()
         if (customPath.isNotEmpty()) {
             if (!java.io.File(customPath).isFile) {
-                viewModelScope.launch {
-                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("自定义 scrcpy 路径无效，请在设置中重新选择"))
+                deviceScope.launch {
+                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips(strings.mirrorCustomPathInvalid))
                 }
                 return
             }
             try {
                 model.ScrcpyManager.launch(customPath, deviceId)
             } catch (e: Exception) {
-                viewModelScope.launch {
-                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("启动投屏失败：${e.message}"))
+                deviceScope.launch {
+                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("${strings.mirrorLaunchFailed}: ${e.message.orEmpty()}"))
                 }
             }
             return
@@ -1882,8 +1991,8 @@ class FileManagerViewModel(
             try {
                 model.ScrcpyManager.launch(cachedPath, deviceId)
             } catch (e: Exception) {
-                viewModelScope.launch {
-                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("启动投屏失败：${e.message}"))
+                deviceScope.launch {
+                    _effect.emit(view.effect.FileManagerEffect.ShowErrorTips("${strings.mirrorLaunchFailed}: ${e.message.orEmpty()}"))
                 }
             }
             return
@@ -1899,13 +2008,13 @@ class FileManagerViewModel(
                 scrcpyDownloadProgress = 0f,
                 scrcpyDownloadedBytes = 0L,
                 scrcpyTotalBytes = 0L,
-                scrcpyStatusText = "正在检查 scrcpy 最新版本…",
+                scrcpyStatusText = strings.scrcpyChecking,
                 scrcpyError = null,
                 scrcpyVersion = ""
             )
         }
 
-        screenMirrorJob = viewModelScope.launch(Dispatchers.IO) {
+        screenMirrorJob = deviceScope.launch(Dispatchers.IO) {
             try {
                 val status = model.ScrcpyManager.checkStatus()
                 _state.update { it.copy(scrcpyVersion = status.version) }
@@ -1919,7 +2028,7 @@ class FileManagerViewModel(
                     _state.update {
                         it.copy(
                             scrcpyPhase = view.state.ScrcpyPhase.DOWNLOADING,
-                            scrcpyStatusText = "正在下载 scrcpy v${status.version}…"
+                            scrcpyStatusText = "${strings.scrcpyDownloading} v${status.version}…"
                         )
                     }
                     val executablePath = model.ScrcpyManager.downloadAndExtract(
@@ -1937,7 +2046,7 @@ class FileManagerViewModel(
                             _state.update {
                                 it.copy(
                                     scrcpyStatusText = text,
-                                    scrcpyPhase = if (text.contains("解压")) {
+                                    scrcpyPhase = if (text == strings.scrcpyExtracting) {
                                         view.state.ScrcpyPhase.EXTRACTING
                                     } else it.scrcpyPhase
                                 )
@@ -1954,7 +2063,7 @@ class FileManagerViewModel(
                 _state.update {
                     it.copy(
                         scrcpyPhase = view.state.ScrcpyPhase.ERROR,
-                        scrcpyError = e.message ?: "未知错误"
+                        scrcpyError = e.message ?: strings.actionFailed
                     )
                 }
             } finally {

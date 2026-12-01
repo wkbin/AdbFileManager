@@ -1,5 +1,6 @@
 package view.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import io.github.composefluent.component.Icon
 import io.github.composefluent.component.Text
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.ArrowDownload
+import io.github.composefluent.icons.regular.ArrowUp
 import io.github.composefluent.icons.regular.Dismiss
 import io.github.composefluent.icons.regular.Document
 import io.github.composefluent.icons.regular.Folder
@@ -49,6 +51,7 @@ import view.fluent.HorizontalDivider
 import view.fluent.IconButton
 import view.fluent.OutlinedTextField
 import view.fluent.ScrollableList
+import view.fluent.TextButton
 
 @Composable
 fun ArchivePreviewDialog(
@@ -62,10 +65,26 @@ fun ArchivePreviewDialog(
     if (!visible) return
     val strings by StringsManager.strings.collectAsState()
     var query by remember(archiveName) { mutableStateOf("") }
+    var folder by remember(archiveName) { mutableStateOf("") }
 
-    val filtered = remember(entries, query) {
-        val q = query.trim()
-        if (q.isEmpty()) entries else entries.filter { it.name.contains(q, ignoreCase = true) }
+    val filtered = remember(entries, query, folder) {
+        val search = query.trim()
+        if (search.isNotEmpty()) {
+            entries.filter { it.name.startsWith(folder) && it.name.contains(search, ignoreCase = true) }
+        } else {
+            val children = mutableMapOf<String, ArchiveEntryInfo>()
+            for (entry in entries) {
+                if (!entry.name.startsWith(folder)) continue
+                val relative = entry.name.removePrefix(folder)
+                if (relative.isEmpty()) continue
+                val childName = relative.substringBefore('/')
+                val child = if ('/' in relative) {
+                    ArchiveEntryInfo("$folder$childName/", true, 0L, 0L)
+                } else entry
+                children[child.name] = child
+            }
+            children.values.sortedWith(compareByDescending<ArchiveEntryInfo> { it.isDirectory }.thenBy { it.name.lowercase() })
+        }
     }
 
     Dialog(
@@ -123,6 +142,16 @@ fun ArchivePreviewDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider()
+                if (folder.isNotEmpty()) {
+                    TextButton(onClick = {
+                        val parent = folder.trimEnd('/').substringBeforeLast('/', "")
+                        folder = if (parent.isEmpty()) "" else "$parent/"
+                    }) {
+                        Icon(Icons.Regular.ArrowUp, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("${strings.archiveParent} · /${folder.trimEnd('/')}")
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
 
                 when {
@@ -142,7 +171,12 @@ fun ArchivePreviewDialog(
                                 colors = CardDefaults.cardColors(containerColor = FluentTheme.colors.subtleFill.secondary)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .then(if (entry.isDirectory) Modifier.clickable {
+                                            folder = entry.name.trimEnd('/') + "/"
+                                            query = ""
+                                        } else Modifier)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -153,7 +187,7 @@ fun ArchivePreviewDialog(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = entry.name,
+                                        text = if (query.isBlank()) entry.name.removePrefix(folder).trimEnd('/') else entry.name,
                                         style = FluentTheme.typography.caption,
                                         modifier = Modifier.weight(1f),
                                         maxLines = 1,

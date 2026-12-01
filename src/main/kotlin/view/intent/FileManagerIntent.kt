@@ -49,7 +49,7 @@ sealed class FileManagerIntent {
     object DismissBookmarkMenu : FileManagerIntent()
     object RequestAddBookmarkDialog : FileManagerIntent()
     object DismissAddBookmarkDialog : FileManagerIntent()
-    data class AddBookmark(val name: String) : FileManagerIntent()
+    data class AddBookmark(val name: String, val deviceOnly: Boolean = false) : FileManagerIntent()
     data class RemoveBookmark(val bookmark: Bookmark) : FileManagerIntent()
     data class NavigateToBookmark(val bookmark: Bookmark) : FileManagerIntent()
     

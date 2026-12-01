@@ -7,9 +7,12 @@ interface Adb {
     suspend fun wifiState(deviceId: String): AdbWifiState
     suspend fun connect(ipAddress: String, port: String): AdbWifiState
     suspend fun pair(ipAddress: String, port: String, code: String): List<String>
+    suspend fun pairAndConnectWithQrCode(pairing: WirelessQrPairing, onStage: (WirelessQrStage) -> Unit)
     suspend fun listAvds(): List<AndroidVirtualDevice>
     
     suspend fun shell(adbDevice: AdbDevice, vararg args: String, throwOnError: Boolean = false): List<String>
+    suspend fun shellQuiet(adbDevice: AdbDevice, vararg args: String, throwOnError: Boolean = false): List<String> =
+        shell(adbDevice, *args, throwOnError = throwOnError)
     suspend fun push(adbDevice: AdbDevice, localPath: String, remotePath: String, throwOnError: Boolean = false): List<String>
     suspend fun pull(adbDevice: AdbDevice, remotePath: String, localPath: String, throwOnError: Boolean = false): List<String>
     

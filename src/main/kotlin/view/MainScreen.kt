@@ -45,6 +45,10 @@ import org.koin.compose.viewmodel.koinViewModel
 import view.components.CustomWindowFrame
 import view.components.DeviceConnectionWizard
 import view.components.SettingsDialog
+import view.components.TransferConflictDialog
+import view.components.TransferQueueBar
+import view.intent.FileManagerIntent
+import viewmodel.FileManagerViewModel
 import viewmodel.MainViewModel
 import data.remote.adb.AdbShellSession
 import data.remote.adb.AdbShellSessionFactory
@@ -60,6 +64,10 @@ fun FrameWindowScope.MainScreen(
     val currentDevice by viewModel.currentDevice.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
     val connectionError by viewModel.connectionError.collectAsState()
+    val fileManager = koinViewModel<FileManagerViewModel>(key = "remote-file-pane")
+    val transferTasks by fileManager.transferTasks.collectAsState()
+    val transferQueueExpanded by fileManager.transferQueueExpanded.collectAsState()
+    val transferConflict by fileManager.transferConflict.collectAsState()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var settingsVersion by remember { mutableIntStateOf(0) }
@@ -91,7 +99,8 @@ fun FrameWindowScope.MainScreen(
         onDispose { terminalSessions.forEach(AdbShellSession::close) }
     }
 
-    LaunchedEffect(currentDevice) {
+    LaunchedEffect(currentDevice?.deviceId) {
+        fileManager.showFileDevice(currentDevice)
         if (currentDevice == null) {
             navController.navigate(Screen.ConnectionWizard.name) {
                 popUpTo(0)
@@ -141,13 +150,13 @@ fun FrameWindowScope.MainScreen(
                         composable(Screen.ConnectionWizard.name) {
                             DeviceConnectionWizard(
                                 onRefresh = { },
-                                onPairAndConnectDevice = { ipAddress, port, pairingPort, pairingCode ->
-                                    viewModel.pairAndConnectDevice(ipAddress, port, pairingPort, pairingCode)
-                                }
+                                onPairAndConnectDevice = viewModel::pairAndConnectDevice,
+                                onPairAndConnectWithQrCode = viewModel::pairAndConnectWithQrCode
                             )
                         }
                         composable(Screen.FileManager.name) {
                             FileManagerScreen(
+                                remoteViewModel = fileManager,
                                 settingsVersion = settingsVersion,
                                 onOpenSettings = { showSettingsDialog = true }
                             )
@@ -155,7 +164,19 @@ fun FrameWindowScope.MainScreen(
                     }
                 }
             }
+            TransferQueueBar(
+                tasks = transferTasks,
+                expanded = transferQueueExpanded,
+                onToggleExpand = { fileManager.dispatch(FileManagerIntent.ToggleTransferQueueExpanded) },
+                onCancelTask = { fileManager.dispatch(FileManagerIntent.CancelTransferTask(it)) },
+                onRetryTask = { fileManager.dispatch(FileManagerIntent.RetryTransferTask(it)) },
+                onClearFinished = { fileManager.dispatch(FileManagerIntent.ClearFinishedTransfers) }
+            )
         }
+    }
+
+    transferConflict?.let { conflict ->
+        TransferConflictDialog(conflict, fileManager::resolveTransferConflict)
     }
 
     connectionError?.let { message ->
@@ -181,7 +202,10 @@ fun FrameWindowScope.MainScreen(
             visible = showSettingsDialog,
             bundledAdbPath = bundledAdbPath,
             onDismiss = { showSettingsDialog = false },
-            onSaved = { settingsVersion++ }
+            onSaved = {
+                settingsVersion++
+                fileManager.reloadTransferConcurrency()
+            }
         )
     }
 }
