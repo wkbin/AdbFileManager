@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import data.remote.adb.PendingAdbDevice
 import data.remote.adb.WirelessEndpoint
 import data.remote.adb.WirelessQrPairing
 import data.remote.adb.WirelessQrStage
@@ -44,6 +45,7 @@ fun DeviceConnectionWizard(
     onPairAndConnectDevice: (ipAddress: String, port: String, pairingPort: String, pairingCode: String) -> Unit,
     onPairAndConnectWithQrCode: suspend (WirelessQrPairing, (WirelessQrStage) -> Unit) -> Unit,
     discoveredEndpoints: List<WirelessEndpoint> = emptyList(),
+    pendingDevices: List<PendingAdbDevice> = emptyList(),
     onOpenWirelessDiscovery: () -> Unit = {}
 ) {
     var showWizard by remember { mutableStateOf(false) }
@@ -100,6 +102,33 @@ fun DeviceConnectionWizard(
                         color = FluentTheme.colors.text.text.secondary,
                         textAlign = TextAlign.Center
                     )
+
+                    if (pendingDevices.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Surface(
+                            color = FluentTheme.colors.system.cautionBackground,
+                            shape = FluentTheme.shapes.control,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                pendingDevices.forEach { pending ->
+                                    val hint = when (pending.state) {
+                                        "unauthorized" -> strings.devicePendingUnauthorized(pending.deviceId)
+                                        "offline" -> strings.devicePendingOffline(pending.deviceId)
+                                        else -> "${pending.deviceId} (${pending.state})"
+                                    }
+                                    Text(
+                                        text = hint,
+                                        style = FluentTheme.typography.caption,
+                                        color = FluentTheme.colors.text.text.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(24.dp))
 

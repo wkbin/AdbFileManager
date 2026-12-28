@@ -65,4 +65,29 @@ class AppSettingsTest {
             AppSettings.customTerminalSnippets = prevSnippets
         }
     }
+
+    @Test
+    fun `deviceAlias supports long mDNS wireless device IDs exceeding 80 chars`() {
+        val longMdnsId = "adb-1234567890abcdef1234567890abcdef-XyZaBc._adb-tls-connect._tcp.local.extra-segment-padding"
+        assertTrue(longMdnsId.length > 80)
+        try {
+            AppSettings.setDeviceAlias(longMdnsId, "客厅无线测试机")
+            assertEquals("客厅无线测试机", AppSettings.deviceAlias(longMdnsId))
+            AppSettings.setDeviceAlias(longMdnsId, "")
+            assertEquals("", AppSettings.deviceAlias(longMdnsId))
+        } finally {
+            AppSettings.setDeviceAlias(longMdnsId, "")
+        }
+    }
+
+    @Test
+    fun `gradle properties app version matches Constants VERSION`() {
+        val propsFile = java.io.File("gradle.properties")
+        if (propsFile.isFile) {
+            val props = java.util.Properties().apply {
+                propsFile.inputStream().use { load(it) }
+            }
+            assertEquals(Constants.VERSION, props.getProperty("app.version"))
+        }
+    }
 }

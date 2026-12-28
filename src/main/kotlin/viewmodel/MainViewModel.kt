@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import data.remote.adb.Adb
 import data.remote.adb.AdbDevice
 import data.remote.adb.AdbDevicePoller
+import data.remote.adb.PendingAdbDevice
 import data.remote.adb.WirelessEndpoint
 import data.remote.adb.WirelessQrPairing
 import data.remote.adb.WirelessQrStage
@@ -22,6 +23,7 @@ class MainViewModel(
 ) : ViewModel() {
 
     val devices: StateFlow<List<AdbDevice>> get() = adbDevicePoller.devices
+    val pendingDevices: StateFlow<List<PendingAdbDevice>> get() = adbDevicePoller.pendingDevices
     val currentDevice: StateFlow<AdbDevice?> get() = adbDevicePoller.currentDevice
     val discoveredEndpoints: StateFlow<List<WirelessEndpoint>> get() = adbDevicePoller.discoveredEndpoints
 
@@ -53,7 +55,9 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             _connectionError.value = null
             try {
-                require(pairingPort.isBlank() == pairingCode.isBlank()) { "请同时填写配对端口和配对码" }
+                require(pairingPort.isBlank() == pairingCode.isBlank()) {
+                    model.StringsManager.strings.value.wirelessPairFieldsIncomplete
+                }
                 if (pairingPort.isNotEmpty() && pairingCode.isNotEmpty()) {
                     // Pair first using Adb directly
                     adb.pair(ipAddress, pairingPort, pairingCode)

@@ -40,10 +40,17 @@ data class TerminalCompletion(
  * device shell; `exit` closes that shell and returns to ADB mode.
  */
 class AdbShellSession internal constructor(
-    private val adbPath: String,
+    private val adbPathProvider: () -> String,
     val device: AdbDevice,
     private val directClient: (() -> com.flyfishxu.kadb.Kadb?)? = null
 ) : Closeable {
+    internal constructor(
+        adbPath: String,
+        device: AdbDevice,
+        directClient: (() -> com.flyfishxu.kadb.Kadb?)? = null
+    ) : this({ adbPath }, device, directClient)
+
+    private val adbPath: String get() = adbPathProvider()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isClosed = AtomicBoolean(false)
     private val childProcesses = Collections.synchronizedSet(mutableSetOf<Process>())
@@ -244,7 +251,7 @@ class AdbShellSession internal constructor(
 
             try {
                 writeShellLine(command)
-                if (!command.equals("exit", ignoreCase = true)) writeShellLine(PWD_COMMAND)
+                if (shouldQueryPwdAfter(command)) writeShellLine(PWD_COMMAND)
             } catch (exception: Exception) {
                 if (!isClosed.get()) {
                     appendOutput("Failed to send command: ${exception.message ?: "Unknown error"}\n")
@@ -274,7 +281,7 @@ class AdbShellSession internal constructor(
                         return@launch
                     }
                 }
-                process = ProcessBuilder(listOf(adbPath) + arguments)
+                process = ProcessBuilder(buildAdbCommandArgs(adbPath, device.deviceId, arguments))
                     .redirectErrorStream(true)
                     .start()
                 childProcesses += process
@@ -345,10 +352,17 @@ class AdbShellSession internal constructor(
             "-c",
             "ls -1 -a -- ${shellQuote(directory)}"
         ).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readLines()
-        val exitCode = process.waitFor()
-        if (exitCode != 0) return emptyList()
-        return output.filterNot { it == "." || it == ".." }
+        return try {
+            val output = process.inputStream.bufferedReader().use { it.readLines() }
+            if (!process.waitFor(COMPLETION_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return emptyList()
+            }
+            if (process.exitValue() != 0) emptyList() else output.filterNot { it == "." || it == ".." }
+        } catch (_: Exception) {
+            process.destroyForcibly()
+            emptyList()
+        }
     }
 
     private fun isRemoteDirectory(path: String): Boolean {
@@ -362,8 +376,17 @@ class AdbShellSession internal constructor(
             "-c",
             "test -d ${shellQuote(path)}"
         ).redirectErrorStream(true).start()
-        process.inputStream.close()
-        return process.waitFor() == 0
+        return try {
+            process.inputStream.bufferedReader().use { it.readText() }
+            if (!process.waitFor(COMPLETION_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                return false
+            }
+            process.exitValue() == 0
+        } catch (_: Exception) {
+            process.destroyForcibly()
+            false
+        }
     }
 
     private fun appendOutput(text: String) {
@@ -413,7 +436,51 @@ class AdbShellSession internal constructor(
         internal const val PWD_COMMAND = "printf '${PWD_MARKER}%s\\n' \"\$PWD\""
         private const val OUTPUT_BUFFER_SIZE = 1024
         private const val MAX_OUTPUT_CHARS = 240_000
+        private const val COMPLETION_TIMEOUT_SECONDS = 5L
     }
+}
+
+private val GLOBAL_ADB_SUBCOMMANDS = setOf(
+    "devices", "connect", "disconnect", "pair", "mdns",
+    "version", "help", "start-server", "kill-server"
+)
+
+private val TARGET_SELECTOR_FLAGS = setOf("-s", "-d", "-e", "-t")
+
+internal fun buildAdbCommandArgs(adbPath: String, deviceId: String, arguments: List<String>): List<String> {
+    if (arguments.isEmpty() || deviceId.isBlank()) return listOf(adbPath) + arguments
+    val hasExplicitTarget = arguments.any { it in TARGET_SELECTOR_FLAGS }
+    val firstSubcommand = arguments.firstOrNull { !it.startsWith("-") }?.lowercase()
+    val isGlobalCommand = firstSubcommand in GLOBAL_ADB_SUBCOMMANDS
+    return if (hasExplicitTarget || isGlobalCommand) {
+        listOf(adbPath) + arguments
+    } else {
+        listOf(adbPath, "-s", deviceId) + arguments
+    }
+}
+
+private val INTERACTIVE_OR_EXIT_COMMANDS = setOf(
+    "exit", "logout", "su", "sh", "bash", "ash", "mksh",
+    "top", "logcat", "vi", "vim", "nano", "less", "more", "read", "watch"
+)
+
+internal fun shouldQueryPwdAfter(command: String): Boolean {
+    val trimmed = command.trim()
+    if (trimmed.isEmpty()) return false
+    val segments = trimmed.split(Regex("""\s*(?:&&|\|\||;|\|)\s*""")).filter { it.isNotBlank() }
+    val lastSegment = segments.lastOrNull()?.trim() ?: return false
+    val tokens = lastSegment.split(Regex("""\s+"""))
+    val executable = tokens.firstOrNull()?.substringAfterLast('/')?.lowercase() ?: return false
+    if (executable in INTERACTIVE_OR_EXIT_COMMANDS) return false
+    if (executable == "tail" && tokens.any { it == "-f" || it == "-F" }) return false
+    if (executable == "cat") {
+        val nonFlagArgs = tokens.drop(1).filter { !it.startsWith("-") }
+        // `cat` with no input file (e.g. `cat > foo.txt` or bare `cat`) reads stdin.
+        val hasInputFile = nonFlagArgs.any { !it.startsWith(">") && !it.startsWith("<") } &&
+            !lastSegment.matches(Regex("""^cat(?:\s+-[a-zA-Z]+)*\s*>>?.*"""))
+        if (!hasInputFile) return false
+    }
+    return true
 }
 
 internal class ShellOutputFilter(
@@ -491,7 +558,8 @@ private fun quoteForShellInput(path: String): String = when {
 private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
 class AdbShellSessionFactory(private val adb: Adb) {
-    fun create(device: AdbDevice): AdbShellSession = AdbShellSession(adb.getAdbPath(), device) { (adb as? KadbAdb)?.openClient(device) }
+    fun create(device: AdbDevice): AdbShellSession =
+        AdbShellSession(adb::getAdbPath, device) { (adb as? KadbAdb)?.openClient(device) }
 }
 
 /** Splits ADB arguments without invoking the host operating system shell. */

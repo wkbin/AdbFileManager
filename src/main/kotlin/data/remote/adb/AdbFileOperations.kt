@@ -201,7 +201,7 @@ class AdbFileOperations(
             RemoteAccessMode.STANDARD -> arrayOf("sh", "-c", shellQuote(innerCommand))
             RemoteAccessMode.ROOT_SU -> arrayOf("su", "-c", shellQuote(innerCommand))
             RemoteAccessMode.RUN_AS -> {
-                require(runAsPackage.isNotBlank()) { "请先填写调试包名 (run-as package)" }
+                require(runAsPackage.isNotBlank()) { model.StringsManager.strings.value.runAsPackageRequired }
                 arrayOf("run-as", shellQuote(runAsPackage.trim()), "sh", "-c", shellQuote(innerCommand))
             }
         }
@@ -662,7 +662,7 @@ class AdbFileOperations(
                 )
             } else {
                 val pkg = runAsPackage.trim()
-                require(pkg.isNotBlank()) { "请先填写调试包名 (run-as package)" }
+                require(pkg.isNotBlank()) { model.StringsManager.strings.value.runAsPackageRequired }
                 val quotedPkg = shellQuote(pkg)
                 val script = "run-as $quotedPkg mkdir -p -- ${shellQuote(parentPath)} && " +
                     "cat ${shellQuote(remoteStage)} | run-as $quotedPkg sh -c ${shellQuote("cat > ${shellQuote(destinationPath)}")}"
@@ -823,15 +823,37 @@ class AdbFileOperations(
 
     suspend fun getPackageFlags(): Pair<Set<String>, Set<String>> {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val currentUser = adb.shell(device, "am", "get-current-user", throwOnError = false)
-            .firstOrNull()?.trim()?.toIntOrNull() ?: 0
-        val systemPkgs = parsePackageLines(
-            adb.shell(device, "pm", "list", "packages", "-s", "--user", currentUser.toString(), throwOnError = false)
-        ).toSet()
-        val disabledPkgs = parsePackageLines(
-            adb.shell(device, "pm", "list", "packages", "-d", "--user", currentUser.toString(), throwOnError = false)
-        ).toSet()
+        val script = "u=\$(am get-current-user 2>/dev/null | tr -dc '0-9'); [ -z \"\$u\" ] && u=0; " +
+            "echo __AFM_SYS__; pm list packages -s --user \"\$u\" 2>/dev/null; " +
+            "echo __AFM_DIS__; pm list packages -d --user \"\$u\" 2>/dev/null"
+        val lines = runElevated(device, script, RemoteAccessMode.STANDARD, "", throwOnError = false, quiet = true)
+        val systemPkgs = mutableSetOf<String>()
+        val disabledPkgs = mutableSetOf<String>()
+        var section = ""
+        for (raw in lines) {
+            val trimmed = raw.trim()
+            when {
+                trimmed == "__AFM_SYS__" -> section = "sys"
+                trimmed == "__AFM_DIS__" -> section = "dis"
+                trimmed.startsWith("package:") -> {
+                    val pkg = trimmed.removePrefix("package:").trim()
+                    if (pkg.isNotEmpty()) {
+                        if (section == "sys") systemPkgs += pkg
+                        else if (section == "dis") disabledPkgs += pkg
+                    }
+                }
+            }
+        }
         return systemPkgs to disabledPkgs
+    }
+
+    suspend fun getBulkPackageMetadata(): Map<String, BulkPackageMeta> {
+        val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
+        val script = "u=\$(am get-current-user 2>/dev/null | tr -dc '0-9'); [ -z \"\$u\" ] && u=0; " +
+            "pm list packages -f --show-versioncode -i --user \"\$u\" 2>/dev/null || " +
+            "pm list packages -f --user \"\$u\" 2>/dev/null"
+        val lines = runElevated(device, script, RemoteAccessMode.STANDARD, "", throwOnError = false, quiet = true)
+        return parseBulkPackageLines(lines)
     }
 
     private fun parsePackageLines(lines: List<String>): List<String> = lines.mapNotNull { line ->
@@ -845,27 +867,33 @@ class AdbFileOperations(
         packageName: String,
         includeIcon: Boolean = true,
         isSystemApp: Boolean = false,
-        isEnabled: Boolean = true
+        isEnabled: Boolean = true,
+        preloadedMeta: BulkPackageMeta? = null
     ): AppInfo {
         require(packageName.isNotBlank()) { "Package name must not be blank" }
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val apkPath = getAppApkPath(packageName)
+        val apkPath = preloadedMeta?.apkPath?.takeIf { it.isNotBlank() } ?: getAppApkPath(packageName)
             ?: return AppInfo(
                 packageName = packageName,
                 detailsLoaded = includeIcon,
                 isSystemApp = isSystemApp,
                 isEnabled = isEnabled
             )
-        val apkSize = adb.shell(device, "stat", "-c", "%s", shellQuote(apkPath), throwOnError = false)
-            .firstOrNull()?.trim()?.toLongOrNull() ?: 0L
-        val currentUser = adb.shell(device, "am", "get-current-user", throwOnError = false)
-            .firstNotNullOfOrNull { it.trim().toIntOrNull() } ?: 0
-        val packageLine = adb.shell(
-            device, "pm", "list", "packages", "--show-versioncode", "-i", "--user", currentUser.toString(),
-            shellQuote(packageName), throwOnError = false
-        ).firstOrNull { it.substringBefore(' ').trim() == "package:$packageName" }.orEmpty()
-        val versionCode = Regex("""versionCode:(\d+)""").find(packageLine)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        val installer = Regex("""installer=(\S+)""").find(packageLine)?.groupValues?.get(1)?.takeUnless { it == "null" }
+        val versionCode: Long
+        val installer: String?
+        if (preloadedMeta != null) {
+            versionCode = preloadedMeta.versionCode
+            installer = preloadedMeta.installSource
+        } else {
+            val currentUser = adb.shellQuiet(device, "am", "get-current-user", throwOnError = false)
+                .firstNotNullOfOrNull { it.trim().toIntOrNull() } ?: 0
+            val packageLine = adb.shellQuiet(
+                device, "pm", "list", "packages", "--show-versioncode", "-i", "--user", currentUser.toString(),
+                shellQuote(packageName), throwOnError = false
+            ).firstOrNull { it.substringBefore(' ').trim() == "package:$packageName" }.orEmpty()
+            versionCode = Regex("""versionCode:(\d+)""").find(packageLine)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            installer = Regex("""installer=(\S+)""").find(packageLine)?.groupValues?.get(1)?.takeUnless { it == "null" }
+        }
         val cacheKey = java.security.MessageDigest.getInstance("SHA-256")
             .digest("$packageName:$versionCode:$apkPath".toByteArray()).joinToString("") { "%02x".format(it) }
         val iconCacheFile = File(appIconCacheDir(), "$cacheKey.png")
@@ -873,23 +901,27 @@ class AdbFileOperations(
             if (includeIcon && versionCode > 0L) runCatching { iconCacheFile.readBytes() }.getOrNull() else null
         }
         val metadataApk = withContext(Dispatchers.IO) { Files.createTempFile("afm-app-meta-", ".apk").toFile() }
-        val fallback = AppInfo(
-            packageName = packageName,
-            detailsLoaded = includeIcon,
-            isSystemApp = isSystemApp,
-            isEnabled = isEnabled,
-            apkSizeBytes = apkSize,
-            apkPath = apkPath,
-            versionCode = versionCode,
-            installSource = installer,
-            iconData = cachedIcon
-        )
+        var apkSize = 0L
+        val fallback = {
+            AppInfo(
+                packageName = packageName,
+                detailsLoaded = includeIcon,
+                isSystemApp = isSystemApp,
+                isEnabled = isEnabled,
+                apkSizeBytes = apkSize,
+                apkPath = apkPath,
+                versionCode = versionCode,
+                installSource = installer,
+                iconData = cachedIcon
+            )
+        }
         return try {
             if (includeIcon && cachedIcon == null) {
                 // A single pull preserves all resource paths used by adaptive and density-specific icons.
                 adb.pull(device, apkPath, metadataApk.absolutePath, throwOnError = true)
+                apkSize = metadataApk.length()
             } else {
-                extractApkManifestAndResources(device, apkPath, metadataApk)
+                apkSize = extractApkManifestAndResources(device, apkPath, metadataApk)
             }
             val resolved = readApkMetadata(
                 metadataApk, packageName, includeIcon && cachedIcon == null, apkPath, apkSize, isSystemApp, isEnabled
@@ -920,26 +952,41 @@ class AdbFileOperations(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            fallback
+            if (apkSize <= 0L) {
+                apkSize = adb.shellQuiet(device, "stat", "-c", "%s", shellQuote(apkPath), throwOnError = false)
+                    .firstOrNull()?.trim()?.toLongOrNull() ?: 0L
+            }
+            fallback()
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { metadataApk.delete() }
         }
     }
 
-    private suspend fun extractApkManifestAndResources(device: AdbDevice, apkPath: String, destination: File) {
+    private suspend fun extractApkManifestAndResources(device: AdbDevice, apkPath: String, destination: File): Long {
         val entries = listOf("AndroidManifest.xml", "resources.arsc")
-        val script = entries.joinToString("; ") { entry ->
-            "echo AFM-APK:$entry; unzip -p ${shellQuote(apkPath)} $entry 2>/dev/null | base64"
+        val quotedApk = shellQuote(apkPath)
+        val script = buildString {
+            append("stat -c 'AFM-SIZE:%s' $quotedApk 2>/dev/null; ")
+            append(entries.joinToString("; ") { entry ->
+                "echo AFM-APK:$entry; unzip -p $quotedApk $entry 2>/dev/null | base64"
+            })
         }
         val output = runElevated(device, script, RemoteAccessMode.STANDARD, "", throwOnError = true, quiet = true)
         val contents = linkedMapOf<String, StringBuilder>()
         var currentEntry: StringBuilder? = null
+        var sizeBytes = 0L
         for (line in output) {
-            if (line.startsWith("AFM-APK:")) {
-                val name = line.removePrefix("AFM-APK:")
-                currentEntry = if (name in entries) contents.getOrPut(name) { StringBuilder() } else null
-            } else {
-                currentEntry?.append(line.trim())
+            when {
+                line.startsWith("AFM-SIZE:") -> {
+                    sizeBytes = line.removePrefix("AFM-SIZE:").trim().toLongOrNull() ?: 0L
+                }
+                line.startsWith("AFM-APK:") -> {
+                    val name = line.removePrefix("AFM-APK:")
+                    currentEntry = if (name in entries) contents.getOrPut(name) { StringBuilder() } else null
+                }
+                else -> {
+                    currentEntry?.append(line.trim())
+                }
             }
         }
         require(contents["AndroidManifest.xml"]?.isNotEmpty() == true) { "APK manifest is unavailable" }
@@ -953,6 +1000,7 @@ class AdbFileOperations(
                 }
             }
         }
+        return sizeBytes
     }
 
     private suspend fun readApkMetadata(
@@ -990,8 +1038,7 @@ class AdbFileOperations(
         }
     }
 
-    private fun appIconCacheDir(): File =
-        File(System.getProperty("user.home"), ".adbfilemanager/app-icons")
+    private fun appIconCacheDir(): File = utils.AppDirectories.appIconsDir
 
     suspend fun installLocalPackage(
         localFile: File,
@@ -1156,121 +1203,16 @@ class AdbFileOperations(
 
     suspend fun getDeviceDetailedInfo(): model.DeviceDetailedInfo {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-
-        // 1. Get properties
-        val propLines = adb.shell(device, "getprop", throwOnError = false)
-        val props = mutableMapOf<String, String>()
-        val propRegex = Regex("""\[(.*?)\]:\s*\[(.*?)\]""")
-        propLines.forEach { line ->
-            propRegex.find(line)?.let { match ->
-                props[match.groupValues[1]] = match.groupValues[2]
-            }
-        }
-
-        val modelName = props["ro.product.model"] ?: ""
-        val manufacturer = props["ro.product.manufacturer"] ?: ""
-        val brand = props["ro.product.brand"] ?: ""
-        val deviceName = props["ro.product.name"] ?: ""
-        val androidVersion = props["ro.build.version.release"] ?: ""
-        val sdkInt = props["ro.build.version.sdk"]?.toIntOrNull() ?: 0
-        val abi = props["ro.product.cpu.abi"] ?: ""
-
-        // 2. Screen size & density
-        val sizeLines = adb.shell(device, "wm", "size", throwOnError = false)
-        val screenSize = sizeLines.firstOrNull()?.substringAfter("Physical size:")?.trim()
-            ?: sizeLines.firstOrNull()?.substringAfter("size:")?.trim() ?: ""
-        val densityLines = adb.shell(device, "wm", "density", throwOnError = false)
-        val density = densityLines.firstOrNull()?.substringAfter("Physical density:")?.trim()
-            ?: densityLines.firstOrNull()?.substringAfter("density:")?.trim() ?: ""
-
-        // 3. Battery info
-        val batteryLines = adb.shell(device, "dumpsys", "battery", throwOnError = false)
-        var level = -1
-        var scale = 100
-        var tempRaw = 0
-        var voltage = 0
-        var statusStr = "未充电"
-        var powerSource = "电池供电"
-        var healthStr = "良好"
-
-        batteryLines.forEach { rawLine ->
-            val line = rawLine.trim()
-            when {
-                line.startsWith("level:") -> level = line.substringAfter("level:").trim().toIntOrNull() ?: -1
-                line.startsWith("scale:") -> scale = line.substringAfter("scale:").trim().toIntOrNull() ?: 100
-                line.startsWith("temperature:") -> tempRaw = line.substringAfter("temperature:").trim().toIntOrNull() ?: 0
-                line.startsWith("voltage:") -> voltage = line.substringAfter("voltage:").trim().toIntOrNull() ?: 0
-                line.startsWith("AC powered: true") -> powerSource = "交流电源 (AC)"
-                line.startsWith("USB powered: true") -> powerSource = "USB 供电"
-                line.startsWith("Wireless powered: true") -> powerSource = "无线充电"
-                line.startsWith("status:") -> {
-                    statusStr = when (line.substringAfter("status:").trim()) {
-                        "2" -> "充电中"
-                        "3" -> "放电中"
-                        "4" -> "未充电"
-                        "5" -> "已充满"
-                        else -> "正常"
-                    }
-                }
-                line.startsWith("health:") -> {
-                    healthStr = when (line.substringAfter("health:").trim()) {
-                        "2" -> "良好 (Good)"
-                        "3" -> "过热 (Overheat)"
-                        "4" -> "损坏 (Dead)"
-                        "5" -> "过压 (Over voltage)"
-                        "6" -> "故障 (Failure)"
-                        "7" -> "过冷 (Cold)"
-                        else -> "正常"
-                    }
-                }
-            }
-        }
-        val batteryInfo = model.BatteryInfo(
-            level = level,
-            scale = scale,
-            temperature = tempRaw / 10f,
-            voltage = voltage,
-            health = healthStr,
-            status = statusStr,
-            powerSource = powerSource
-        )
-
-        // 4. Storage info from df /data
-        val dfLines = adb.shell(device, "df", "-k", "/data", throwOnError = false)
-        var totalBytes = 0L
-        var usedBytes = 0L
-        var freeBytes = 0L
-        if (dfLines.size >= 2) {
-            val dataLine = dfLines[1].trim().split(Regex("""\s+"""))
-            if (dataLine.size >= 4) {
-                val totalKb = dataLine[1].toLongOrNull() ?: 0L
-                val usedKb = dataLine[2].toLongOrNull() ?: 0L
-                val freeKb = dataLine[3].toLongOrNull() ?: 0L
-                totalBytes = totalKb * 1024L
-                usedBytes = usedKb * 1024L
-                freeBytes = freeKb * 1024L
-            }
-        }
-        val storageInfo = model.StorageInfo(totalBytes = totalBytes, usedBytes = usedBytes, freeBytes = freeBytes)
-
-        // 5. Root check
-        val suCheck = adb.shell(device, "which", "su", throwOnError = false)
-        val isRooted = suCheck.any { it.contains("/su") }
-
-        return model.DeviceDetailedInfo(
-            model = modelName,
-            manufacturer = manufacturer,
-            brand = brand,
-            deviceName = deviceName,
-            androidVersion = androidVersion,
-            sdkInt = sdkInt,
-            abi = abi,
-            screenSize = screenSize,
-            density = density,
-            battery = batteryInfo,
-            internalStorage = storageInfo,
-            isRooted = isRooted
-        )
+        val script = listOf(
+            "echo __AFM_PROPS__; getprop 2>/dev/null",
+            "echo __AFM_WMSIZE__; wm size 2>/dev/null",
+            "echo __AFM_WMDENSITY__; wm density 2>/dev/null",
+            "echo __AFM_BATTERY__; dumpsys battery 2>/dev/null",
+            "echo __AFM_DF__; df -k /data 2>/dev/null",
+            "echo __AFM_SU__; command -v su 2>/dev/null || which su 2>/dev/null"
+        ).joinToString("; ")
+        val lines = runElevated(device, script, RemoteAccessMode.STANDARD, "", throwOnError = false, quiet = true)
+        return parseDeviceDetailedInfo(lines, model.StringsManager.strings.value)
     }
 
     // ── Screenshot ──────────────────────────────────────────────────
@@ -1416,7 +1358,7 @@ class AdbFileOperations(
                 throwOnError = true
             )
             if (output.none { it.trim() == CLIPBOARD_SUCCESS_MARKER }) {
-                throw AdbException("设备未确认剪切板写入成功")
+                throw AdbException(model.StringsManager.strings.value.clipboardWriteUnconfirmed)
             }
         } finally {
             localHelper.delete()

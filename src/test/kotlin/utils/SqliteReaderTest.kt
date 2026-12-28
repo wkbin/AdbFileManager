@@ -96,6 +96,41 @@ class SqliteReaderTest {
         assertEquals(listOf("k,v", "\"alpha,1\",beta"), csv.readLines(StandardCharsets.UTF_8))
     }
 
+    @Test
+    fun `handles cyclic interior B-tree pointers and truncated pages without hanging or crashing`() {
+        val dbFile = tempFolder.newFile("cyclic_truncated.db")
+        val pageSize = 4096
+        val image = ByteArray(pageSize * 2)
+        "SQLite format 3\u0000".toByteArray(StandardCharsets.US_ASCII).copyInto(image, 0)
+        putUShort(image, 16, pageSize)
+        image[18] = 1; image[19] = 1
+        putInt(image, 28, 3) // claims 3 pages, but file only has 2 pages (truncated page 3)
+        putInt(image, 56, 1)
+
+        val schemaPayload = encodeRecord(
+            listOf("table", "broken", "broken", 2L, "CREATE TABLE broken(id INTEGER)")
+        )
+        writeLeafPage(image, 0, 100, pageSize, listOf(1L to schemaPayload))
+
+        // Page 2: 0x05 interior table B-tree page pointing leftChild=2 (self-cycle!) and rightMost=99 (truncated/out-of-bounds!)
+        val hdr = pageSize
+        image[hdr] = 0x05
+        putUShort(image, hdr + 3, 1) // 1 cell
+        putInt(image, hdr + 8, 99)   // out-of-bounds rightmost child
+        val cellStart = pageSize - 8
+        putInt(image, pageSize + cellStart, 2) // self-cycle back to page 2!
+        image[pageSize + cellStart + 4] = 1    // key varint
+        putUShort(image, hdr + 5, cellStart)
+        putUShort(image, hdr + 12, cellStart)
+        dbFile.writeBytes(image)
+
+        val tables = SqliteReader.listTables(dbFile)
+        assertEquals(1, tables.size)
+        val page = SqliteReader.readTablePage(dbFile, tables.single())
+        assertEquals(0, page.totalRows)
+        assertTrue(page.rows.isEmpty())
+    }
+
     private fun writeMinimalTwoPageSqliteDb(target: File) {
         val pageSize = 4096
         val image = ByteArray(pageSize * 2)

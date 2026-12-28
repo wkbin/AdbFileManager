@@ -79,7 +79,7 @@ Windows PowerShell 中请使用 `.\gradlew.bat` 替代 `./gradlew`。构建前�
 | 平台 | 安装包 | 额外打包工具 |
 | --- | --- | --- |
 | Windows x64 | `.msi` | WiX Toolset 3.x，`candle.exe` 和 `light.exe` 需加入 PATH |
-| macOS x64 | `.dmg` | macOS 打包工具 |
+| macOS arm64 / x64 | `.dmg` | macOS 打包工具 |
 | Linux x64 | `.deb` | `fakeroot` 与 Debian 打包工具 |
 
 发布安装包输出到 `build/compose/binaries/main-release/`。GitHub Actions 工作流会配置各平台运行器所需的工具。
@@ -88,7 +88,7 @@ Windows PowerShell 中请使用 `.\gradlew.bat` 替代 `./gradlew`。构建前�
 
 GitHub Actions 会在向 `main` 推送代码及创建 Pull Request 时，运行 Windows、macOS 和 Linux 三个平台的测试。
 
-发布前，将 `src/main/kotlin/Constants.kt` 中的 `Constants.VERSION` 与 `build.gradle.kts` 中的 `nativeDistributions.packageVersion` 更新为相同的 `X.Y.Z` 版本。将这些改动与工作流一起提交后，创建并发布标签为 `vX.Y.Z` 或 `X.Y.Z` 的 GitHub Release。三端构建全部通过后，工作流会将 x64 Windows `.msi`、macOS `.dmg` 和 Linux `.deb` 安装包上传到该 Release。
+发布前，将 `src/main/kotlin/Constants.kt` 中的 `Constants.VERSION` 与 `gradle.properties` 中的 `app.version` 更新为相同的 `X.Y.Z` 版本。将这些改动与工作流一起提交后，创建并发布标签为 `vX.Y.Z` 或 `X.Y.Z` 的 GitHub Release。全部构建通过后，工作流会将 Windows `.msi`、macOS（`arm64` 与 `x64`）`.dmg` 和 Linux `.deb` 安装包上传到该 Release。
 
 也可以在 Actions 页面手动运行 **Build and release desktop apps**，下载构建产物进行验证。安装包包含 Java 运行时，当前产物为未签名版本。仅推送标签不会发布安装包，需要发布 GitHub Release 或手动运行工作流。失败时可下载 `reports-<platform>` 报告；原生打包错误可查看其中的 `build/compose/logs/`。
 

@@ -18,12 +18,14 @@ import view.fluent.*
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +38,7 @@ import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -60,10 +63,13 @@ import data.remote.adb.AdbShellSessionFactory
 fun FrameWindowScope.MainScreen(
     viewModel: MainViewModel = koinViewModel<MainViewModel>(),
     shellSessionFactory: AdbShellSessionFactory,
+    runtimeInitError: String? = null,
+    onDismissRuntimeError: () -> Unit = {},
     onCloseRequest: () -> Unit
 ) {
     val navController = rememberNavController()
     val devices by viewModel.devices.collectAsState()
+    val pendingDevices by viewModel.pendingDevices.collectAsState()
     val currentDevice by viewModel.currentDevice.collectAsState()
     val discoveredEndpoints by viewModel.discoveredEndpoints.collectAsState()
     val updateInfo by viewModel.updateInfo.collectAsState()
@@ -82,6 +88,7 @@ fun FrameWindowScope.MainScreen(
     }
     val terminalSessions = remember { mutableStateListOf<AdbShellSession>() }
     var selectedTerminalIndex by remember { mutableIntStateOf(-1) }
+    var logcatEverOpened by remember { mutableStateOf(false) }
 
     fun openTerminal() {
         val device = currentDevice ?: return
@@ -107,6 +114,8 @@ fun FrameWindowScope.MainScreen(
     LaunchedEffect(currentDevice?.deviceId) {
         fileManager.showFileDevice(currentDevice)
         if (currentDevice == null) {
+            if (selectedTerminalIndex == -2) selectedTerminalIndex = -1
+            logcatEverOpened = false
             navController.navigate(Screen.ConnectionWizard.name) {
                 popUpTo(0)
             }
@@ -136,12 +145,17 @@ fun FrameWindowScope.MainScreen(
         onCloseRequest = onCloseRequest
     ) {
         Column(Modifier.fillMaxSize()) {
-            if (currentDevice != null) {
+            if (currentDevice != null || terminalSessions.isNotEmpty()) {
                 TerminalTabBar(
                     sessions = terminalSessions,
                     selectedIndex = selectedTerminalIndex,
+                    showLogcatTab = currentDevice != null,
+                    canOpenNewTerminal = currentDevice != null,
                     onSelectFiles = { selectedTerminalIndex = -1 },
-                    onSelectLogcat = { selectedTerminalIndex = -2 },
+                    onSelectLogcat = {
+                        logcatEverOpened = true
+                        selectedTerminalIndex = -2
+                    },
                     onSelectTerminal = { selectedTerminalIndex = it },
                     onCloseTerminal = ::closeTerminal,
                     onNewTerminal = ::openTerminal
@@ -150,18 +164,12 @@ fun FrameWindowScope.MainScreen(
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val selectedSession = terminalSessions.getOrNull(selectedTerminalIndex)
-                if (selectedTerminalIndex == -2 && currentDevice != null) {
-                    LogcatPanel(
-                        streamKey = currentDevice?.deviceId,
-                        logcatFlowProvider = fileManager::logcatFlow,
-                        loadProcesses = fileManager::logcatProcesses,
-                        onClearDeviceLogcat = fileManager::clearLogcat,
-                        onExportSuccess = {},
-                        modifier = Modifier.fillMaxSize().padding(12.dp)
-                    )
-                } else if (selectedSession != null) {
-                    TerminalPanel(selectedSession)
-                } else {
+                val showLogcat = selectedTerminalIndex == -2 && currentDevice != null
+                val showTerminal = selectedSession != null
+                val showFiles = !showLogcat && !showTerminal
+
+                // 保持双栏文件管理器与连接向导常驻组合树，避免切换终端/Logcat 标签时丢失滚动位置、选中态和本地目录
+                KeepAlivePanel(visible = showFiles) {
                     NavHost(navController = navController, startDestination = Screen.ConnectionWizard.name) {
                         composable(Screen.ConnectionWizard.name) {
                             DeviceConnectionWizard(
@@ -169,6 +177,7 @@ fun FrameWindowScope.MainScreen(
                                 onPairAndConnectDevice = viewModel::pairAndConnectDevice,
                                 onPairAndConnectWithQrCode = viewModel::pairAndConnectWithQrCode,
                                 discoveredEndpoints = discoveredEndpoints,
+                                pendingDevices = pendingDevices,
                                 onOpenWirelessDiscovery = viewModel::refreshWirelessDiscovery
                             )
                         }
@@ -180,6 +189,23 @@ fun FrameWindowScope.MainScreen(
                             )
                         }
                     }
+                }
+
+                if ((logcatEverOpened || showLogcat) && currentDevice != null) {
+                    KeepAlivePanel(visible = showLogcat) {
+                        LogcatPanel(
+                            streamKey = currentDevice?.deviceId,
+                            logcatFlowProvider = fileManager::logcatFlow,
+                            loadProcesses = fileManager::logcatProcesses,
+                            onClearDeviceLogcat = fileManager::clearLogcat,
+                            onExportSuccess = {},
+                            modifier = Modifier.fillMaxSize().padding(12.dp)
+                        )
+                    }
+                }
+
+                if (selectedSession != null) {
+                    TerminalPanel(selectedSession)
                 }
             }
             TransferQueueBar(
@@ -195,6 +221,23 @@ fun FrameWindowScope.MainScreen(
 
     transferConflict?.let { conflict ->
         TransferConflictDialog(conflict, fileManager::resolveTransferConflict)
+    }
+
+    runtimeInitError?.let { message ->
+        AlertDialog(
+            onDismissRequest = onDismissRuntimeError,
+            title = { Text(strings.errorTitle) },
+            text = { Text(strings.adbPermissionError(message)) },
+            confirmButton = {
+                Button(onClick = {
+                    onDismissRuntimeError()
+                    showSettingsDialog = true
+                }) { Text(strings.settingsTitle) }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissRuntimeError) { Text(strings.appClose) }
+            }
+        )
     }
 
     connectionError?.let { message ->
@@ -240,9 +283,28 @@ fun FrameWindowScope.MainScreen(
 }
 
 @Composable
+private fun KeepAlivePanel(
+    visible: Boolean,
+    content: @Composable () -> Unit
+) {
+    Layout(content = content) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints) }
+        if (visible) {
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeables.forEach { it.placeRelative(0, 0) }
+            }
+        } else {
+            layout(0, 0) {}
+        }
+    }
+}
+
+@Composable
 private fun TerminalTabBar(
     sessions: List<AdbShellSession>,
     selectedIndex: Int,
+    showLogcatTab: Boolean = true,
+    canOpenNewTerminal: Boolean = true,
     onSelectFiles: () -> Unit,
     onSelectLogcat: () -> Unit,
     onSelectTerminal: (Int) -> Unit,
@@ -257,55 +319,69 @@ private fun TerminalTabBar(
         ) {
             Row(
                 modifier = Modifier
-                    .background(
-                        if (selectedIndex == -1) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
-                        FluentTheme.shapes.control
-                    )
-                    .clickable(onClick = onSelectFiles)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .weight(1f, fill = false)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Regular.Folder, contentDescription = null)
-                Text(strings.terminalFilesTab, modifier = Modifier.padding(start = 6.dp))
-            }
-
-            Row(
-                modifier = Modifier
-                    .padding(start = 4.dp)
-                    .background(
-                        if (selectedIndex == -2) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
-                        FluentTheme.shapes.control
-                    )
-                    .clickable(onClick = onSelectLogcat)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Regular.DocumentText, contentDescription = null)
-                Text(strings.dockedLogcatTab, modifier = Modifier.padding(start = 6.dp))
-            }
-
-            sessions.forEachIndexed { index, _ ->
                 Row(
                     modifier = Modifier
-                        .padding(start = 4.dp)
                         .background(
-                            if (selectedIndex == index) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
+                            if (selectedIndex == -1) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
                             FluentTheme.shapes.control
                         )
-                        .clickable { onSelectTerminal(index) }
-                        .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        .clickable(onClick = onSelectFiles)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Regular.Code, contentDescription = null)
-                    Text("${strings.terminalTitle} ${index + 1}", modifier = Modifier.padding(start = 6.dp))
-                    IconButton(onClick = { onCloseTerminal(index) }) {
-                        Icon(Icons.Regular.Dismiss, contentDescription = strings.terminalClose)
+                    Icon(Icons.Regular.Folder, contentDescription = null)
+                    Text(strings.terminalFilesTab, modifier = Modifier.padding(start = 6.dp))
+                }
+
+                if (showLogcatTab) {
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .background(
+                                if (selectedIndex == -2) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
+                                FluentTheme.shapes.control
+                            )
+                            .clickable(onClick = onSelectLogcat)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Regular.DocumentText, contentDescription = null)
+                        Text(strings.dockedLogcatTab, modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+
+                sessions.forEachIndexed { index, _ ->
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .background(
+                                if (selectedIndex == index) FluentTheme.colors.background.solid.tertiary else Color.Transparent,
+                                FluentTheme.shapes.control
+                            )
+                            .clickable { onSelectTerminal(index) }
+                            .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Regular.Code, contentDescription = null)
+                        Text("${strings.terminalTitle} ${index + 1}", modifier = Modifier.padding(start = 6.dp))
+                        IconButton(onClick = { onCloseTerminal(index) }) {
+                            Icon(Icons.Regular.Dismiss, contentDescription = strings.terminalClose)
+                        }
                     }
                 }
             }
 
-            IconButton(onClick = onNewTerminal) {
-                Icon(Icons.Regular.Add, contentDescription = strings.terminalNew)
+            if (canOpenNewTerminal) {
+                view.components.TooltipIconButton(
+                    tooltip = strings.terminalNew,
+                    onClick = onNewTerminal
+                ) {
+                    Icon(Icons.Regular.Add, contentDescription = strings.terminalNew)
+                }
             }
         }
     }

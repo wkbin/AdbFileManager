@@ -196,7 +196,7 @@ internal fun durationTimeout(
     hasIcon: Boolean,
     accessibilityManager: AccessibilityManager?,
 ): Long {
-    val timeout = 1000L
+    val timeout = 2400L
     if (accessibilityManager == null) return timeout
     return accessibilityManager.calculateRecommendedTimeoutMillis(
         originalTimeoutMillis = timeout,

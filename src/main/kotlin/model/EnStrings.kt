@@ -175,6 +175,8 @@ class EnStrings : Strings {
 
     // Window strings
     override val windowMinimize = "Minimize"
+    override val windowMaximize = "Maximize"
+    override val windowRestore = "Restore"
     override val windowClose = "Close"
 
     // Device connection strings
@@ -574,6 +576,66 @@ class EnStrings : Strings {
     override fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int) =
         "$uploads upload, $downloads download, $deletes delete"
     override val multiDeviceSnippets = "Snippets"
+
+    override fun devicePendingUnauthorized(deviceId: String) =
+        "$deviceId: Unauthorized — unlock your Android device and tap \"Allow USB debugging\""
+    override fun devicePendingOffline(deviceId: String) =
+        "$deviceId: Offline — reconnect the cable or toggle USB/Wireless debugging"
+    override val wirelessPairFieldsIncomplete = "Please enter both pairing port and pairing code"
+    override val wirelessInvalidIp = "Please enter a valid device IP address"
+    override val wirelessPortNotFound =
+        "Could not auto-discover wireless debugging port. Enter the connection port shown on your phone."
+    override val wirelessInvalidPairPort = "Pairing port must be between 1 and 65535"
+    override val wirelessInvalidPairCode = "Enter the 6-digit pairing code shown on your phone"
+    override val runAsPackageRequired = "Please enter a debuggable package name (run-as)"
+    override val clipboardWriteUnconfirmed = "Device did not confirm clipboard write"
+
+    override val deviceInfoLoading = "Loading hardware and status information…"
+    override val deviceRooted = "Rooted"
+    override val deviceUnrooted = "Unrooted (Standard)"
+    override val deviceModelLabel = "Model"
+    override val deviceBrandLabel = "Manufacturer / Brand"
+    override val deviceOsLabel = "Android OS"
+    override val deviceAbiLabel = "CPU ABI"
+    override val deviceScreenSizeLabel = "Resolution"
+    override val deviceScreenDensityLabel = "Screen Density (DPI)"
+    override val batterySectionTitle = "Battery Status & Health"
+    override val batteryStatusLabel = "Charging Status"
+    override val batteryPowerSourceLabel = "Power Source"
+    override val batteryTempLabel = "Temperature"
+    override val batteryVoltageHealthLabel = "Voltage / Health"
+    override val batteryStatusCharging = "Charging"
+    override val batteryStatusDischarging = "Discharging"
+    override val batteryStatusNotCharging = "Not charging"
+    override val batteryStatusFull = "Full"
+    override val batteryStatusNormal = "Normal"
+    override val batterySourceBattery = "Battery"
+    override val batterySourceAc = "AC Charger"
+    override val batterySourceUsb = "USB"
+    override val batterySourceWireless = "Wireless"
+    override val batteryHealthGood = "Good"
+    override val batteryHealthOverheat = "Overheat"
+    override val batteryHealthDead = "Dead"
+    override val batteryHealthOverVoltage = "Over voltage"
+    override val batteryHealthFailure = "Failure"
+    override val batteryHealthCold = "Cold"
+    override val storageSectionTitle = "Internal Storage (/data)"
+    override fun storageUsedPercentText(percent: Int) = "$percent% used"
+    override val storageUsedLabel = "Used"
+    override val storageFreeLabel = "Available"
+    override val storageTotalLabel = "Total"
+    override fun rebootConfirmTitle(modeName: String) = "Confirm $modeName?"
+    override val rebootConfirmMessage =
+        "Rebooting the device will disconnect ADB. Make sure all unfinished transfers and edits are saved."
+    override val rebootConfirmNow = "Reboot Now"
+    override fun localItemAlreadyExists(name: String) = "\"$name\" already exists"
+    override fun appAlreadyLatest(version: String) = "You're up to date (v$version)"
+    override fun statusBarSummary(folders: Int, files: Int, totalSize: String) =
+        "$folders folders, $files files ($totalSize)"
+    override fun statusBarSelectedSummary(selectedCount: Int, selectedSize: String) =
+        "Selected $selectedCount ($selectedSize)"
+    override fun transferMoreRoutes(count: Int) = "+$count more items"
+    override val transferCollapseRoutes = "Show less"
 
     private fun formatFileSize(bytes: Long): String {
         return when {

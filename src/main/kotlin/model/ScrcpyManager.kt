@@ -4,9 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.jetbrains.skiko.hostOs
+import utils.HttpClientProvider
 import utils.ZipUtils
 import java.io.File
 import java.io.FileOutputStream
@@ -14,13 +12,16 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Comparator
 
+import okhttp3.Request
+import org.jetbrains.skiko.hostOs
+
 /** Downloads, caches and launches scrcpy without bundling its binaries. */
 object ScrcpyManager {
     private const val GITHUB_API_URL =
         "https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val httpClient by lazy { OkHttpClient() }
+    private val httpClient get() = HttpClientProvider.client
 
     internal enum class Platform { WINDOWS, MACOS, LINUX }
 
@@ -38,7 +39,7 @@ object ScrcpyManager {
         }
 
     internal fun cacheRoot(userHome: String = System.getProperty("user.home")): File =
-        File(userHome, ".adbfilemanager/scrcpy")
+        utils.AppDirectories.scrcpyDir(userHome)
 
     internal fun versionDirectory(
         version: String,

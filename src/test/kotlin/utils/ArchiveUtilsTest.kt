@@ -32,6 +32,12 @@ class ArchiveUtilsTest {
             val extracted = ArchiveUtils.extractEntry(zipFile, "docs/readme.txt", outDir)
             assertEquals("readme.txt", extracted.name)
             assertEquals("hello archive", extracted.readText())
+
+            // Extracting again into the same directory allocates a non-destructive sibling name
+            val extractedSecond = ArchiveUtils.extractEntry(zipFile, "docs/readme.txt", outDir)
+            assertEquals("readme (2).txt", extractedSecond.name)
+            assertEquals("hello archive", extractedSecond.readText())
+            assertEquals("hello archive", extracted.readText())
         } finally {
             root.deleteRecursively()
         }

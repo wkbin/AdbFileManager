@@ -128,7 +128,7 @@ fun TerminalPanel(session: AdbShellSession) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = session.device.deviceId,
+                    text = session.device.displayName(AppSettings.deviceAlias(session.device.deviceId)),
                     color = textColor,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.padding(vertical = 8.dp)
@@ -142,7 +142,7 @@ fun TerminalPanel(session: AdbShellSession) {
                 Box {
                     TextButton(onClick = { showSnippets = true }) {
                         Icon(Icons.Regular.Code, contentDescription = null)
-                        Text(" Snippets", fontFamily = FontFamily.Monospace)
+                        Text(" ${strings.multiDeviceSnippets}", fontFamily = FontFamily.Monospace)
                     }
                     DropdownMenu(expanded = showSnippets, onDismissRequest = { showSnippets = false }) {
                         DropdownMenuItem(
@@ -266,7 +266,7 @@ fun TerminalPanel(session: AdbShellSession) {
                                     session.interrupt()
                                     true
                                 }
-                                event.key == Key.Enter -> {
+                                event.key == Key.Enter || event.key == Key.NumPadEnter -> {
                                     submit()
                                     true
                                 }

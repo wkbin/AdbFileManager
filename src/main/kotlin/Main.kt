@@ -114,6 +114,11 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
         isRuntimeInitialized = true
     }
 
+    val closeAndExit = {
+        runCatching { (koin.get<data.remote.adb.Adb>() as? AutoCloseable)?.close() }
+        exitApplication()
+    }
+
     // 主应用程序窗口
     Window(
         title = strings.appTitle,
@@ -123,7 +128,7 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
             width = (savedBounds?.width ?: initialWindowSize.width).dp,
             height = (savedBounds?.height ?: initialWindowSize.height).dp
         ),
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = closeAndExit,
         undecorated = true  // 移除默认窗口装饰
     ) {
         LaunchedEffect(window, availableScreen.width, availableScreen.height) {
@@ -162,7 +167,9 @@ private fun launchApplication(adbStore: AdbStore, koin: Koin) = application {
                 if (isRuntimeInitialized) {
                     MainScreen(
                         shellSessionFactory = koin.get(),
-                        onCloseRequest = ::exitApplication
+                        runtimeInitError = runtimeInitError,
+                        onDismissRuntimeError = { runtimeInitError = null },
+                        onCloseRequest = closeAndExit
                     )
                 } else {
                     // 启动加载画面（防止未完成解压时窗口透明空白无反应）

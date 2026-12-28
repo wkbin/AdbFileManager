@@ -175,6 +175,8 @@ class ZhStrings : Strings {
 
     // Window strings
     override val windowMinimize = "最小化"
+    override val windowMaximize = "最大化"
+    override val windowRestore = "向下还原"
     override val windowClose = "关闭"
 
     // Device connection strings
@@ -574,6 +576,64 @@ class ZhStrings : Strings {
     override fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int) =
         "待上传 $uploads 项，待下载 $downloads 项，待清理 $deletes 项"
     override val multiDeviceSnippets = "常用命令"
+
+    override fun devicePendingUnauthorized(deviceId: String) =
+        "$deviceId：未授权 — 请解锁手机并点击「允许 USB 调试」"
+    override fun devicePendingOffline(deviceId: String) =
+        "$deviceId：离线 — 请重新插拔数据线或重新开关调试选项"
+    override val wirelessPairFieldsIncomplete = "请同时填写配对端口和配对码"
+    override val wirelessInvalidIp = "请输入有效的设备 IP 地址"
+    override val wirelessPortNotFound = "未发现无线调试连接端口，请填写手机无线调试主页面显示的连接端口"
+    override val wirelessInvalidPairPort = "配对端口应为 1–65535"
+    override val wirelessInvalidPairCode = "请输入手机显示的六位配对码"
+    override val runAsPackageRequired = "请先填写调试包名 (run-as package)"
+    override val clipboardWriteUnconfirmed = "设备未确认剪贴板写入成功"
+
+    override val deviceInfoLoading = "正在读取设备硬件与状态信息..."
+    override val deviceRooted = "已 Root"
+    override val deviceUnrooted = "未 Root (标准)"
+    override val deviceModelLabel = "设备型号"
+    override val deviceBrandLabel = "制造商/品牌"
+    override val deviceOsLabel = "Android 系统"
+    override val deviceAbiLabel = "CPU 架构"
+    override val deviceScreenSizeLabel = "屏幕分辨率"
+    override val deviceScreenDensityLabel = "屏幕密度 (DPI)"
+    override val batterySectionTitle = "电池状态与健康"
+    override val batteryStatusLabel = "充电状态"
+    override val batteryPowerSourceLabel = "供电来源"
+    override val batteryTempLabel = "电池温度"
+    override val batteryVoltageHealthLabel = "电压 / 健康度"
+    override val batteryStatusCharging = "充电中"
+    override val batteryStatusDischarging = "放电中"
+    override val batteryStatusNotCharging = "未充电"
+    override val batteryStatusFull = "已充满"
+    override val batteryStatusNormal = "正常"
+    override val batterySourceBattery = "电池供电"
+    override val batterySourceAc = "交流电源 (AC)"
+    override val batterySourceUsb = "USB 供电"
+    override val batterySourceWireless = "无线充电"
+    override val batteryHealthGood = "良好"
+    override val batteryHealthOverheat = "过热"
+    override val batteryHealthDead = "损坏"
+    override val batteryHealthOverVoltage = "过压"
+    override val batteryHealthFailure = "故障"
+    override val batteryHealthCold = "过冷"
+    override val storageSectionTitle = "内部存储容量 (/data)"
+    override fun storageUsedPercentText(percent: Int) = "$percent% 已使用"
+    override val storageUsedLabel = "已使用空间"
+    override val storageFreeLabel = "剩余可用空间"
+    override val storageTotalLabel = "存储总容量"
+    override fun rebootConfirmTitle(modeName: String) = "确认执行$modeName？"
+    override val rebootConfirmMessage = "重启设备将导致 ADB 连接断开。请确保已保存所有未完成的工作。"
+    override val rebootConfirmNow = "立即重启"
+    override fun localItemAlreadyExists(name: String) = "\"$name\" 已存在"
+    override fun appAlreadyLatest(version: String) = "当前已是最新版本 (v$version)"
+    override fun statusBarSummary(folders: Int, files: Int, totalSize: String) =
+        "$folders 个文件夹，$files 个文件（$totalSize）"
+    override fun statusBarSelectedSummary(selectedCount: Int, selectedSize: String) =
+        "已选 $selectedCount 项（$selectedSize）"
+    override fun transferMoreRoutes(count: Int) = "展开其余 $count 项"
+    override val transferCollapseRoutes = "收起列表"
 
     private fun formatFileSize(bytes: Long): String {
         return when {

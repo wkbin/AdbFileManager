@@ -27,6 +27,9 @@ jobs:
           - os: windows-2025
             platform: windows-x64
             extension: msi
+          - os: macos-15
+            platform: macos-arm64
+            extension: dmg
           - os: macos-15-intel
             platform: macos-x64
             extension: dmg
@@ -67,11 +70,11 @@ jobs:
               raise SystemExit('Release tag must use X.Y.Z or vX.Y.Z, for example v3.1.2')
           version = tag.removeprefix('v')
           checks = {
-              'build.gradle.kts': r'packageVersion\s*=\s*"([^"]+)"',
+              'gradle.properties': r'^app\.version\s*=\s*([^\s]+)',
               'src/main/kotlin/Constants.kt': r'const val VERSION:\s*String\s*=\s*"([^"]+)"',
           }
           for filename, pattern in checks.items():
-              match = re.search(pattern, Path(filename).read_text(encoding='utf-8'))
+              match = re.search(pattern, Path(filename).read_text(encoding='utf-8'), re.MULTILINE)
               if match is None or match.group(1) != version:
                   raise SystemExit(f'Update the version in {filename} to {version} before publishing this release')
           PY

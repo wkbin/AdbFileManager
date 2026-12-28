@@ -51,8 +51,9 @@ class KadbAdb(
 
     override suspend fun connect(ipAddress: String, port: String): AdbWifiState {
         if (!AppSettings.useKadbWireless) return cli.connect(ipAddress, port)
+        val strings = model.StringsManager.strings.value
         val host = ipAddress.trim()
-        require(host.isNotEmpty() && host.none(Char::isWhitespace)) { "请输入有效的设备 IP 地址" }
+        require(host.isNotEmpty() && host.none(Char::isWhitespace)) { strings.wirelessInvalidIp }
         val resolvedPort = if (port.isBlank()) {
             startDiscovery()
             try {
@@ -65,9 +66,9 @@ class KadbAdb(
                     discovered.port
                 }
             } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
-                throw AdbConnectionException("未发现无线调试连接端口，请填写手机无线调试主页面显示的连接端口", timeout)
+                throw AdbConnectionException(strings.wirelessPortNotFound, timeout)
             }
-        } else port.toInt().also { require(it in 1..65535) }
+        } else port.toInt().also { require(it in 1..65535) { strings.wirelessInvalidPairPort } }
         val endpoint = host to resolvedPort
         val id = "${endpoint.first}:${endpoint.second}"
         operate(endpoint) { client ->
@@ -83,8 +84,9 @@ class KadbAdb(
 
     override suspend fun pair(ipAddress: String, port: String, code: String): List<String> {
         if (!AppSettings.useKadbWireless) return cli.pair(ipAddress, port, code)
-        require(port.toIntOrNull() in 1..65535) { "配对端口应为 1–65535" }
-        require(code.trim().matches(Regex("[0-9]{6}"))) { "请输入手机显示的六位配对码" }
+        val strings = model.StringsManager.strings.value
+        require(port.toIntOrNull() in 1..65535) { strings.wirelessInvalidPairPort }
+        require(code.trim().matches(Regex("[0-9]{6}"))) { strings.wirelessInvalidPairCode }
         startDiscovery()
         Kadb.pair(ipAddress.trim(), port.toInt(), code.trim())
         return listOf("Successfully paired to $ipAddress:$port")

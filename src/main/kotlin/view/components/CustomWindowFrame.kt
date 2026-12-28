@@ -20,17 +20,27 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.component.Icon
 import view.fluent.*
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
+import java.awt.event.WindowStateListener
 import org.jetbrains.compose.resources.painterResource
 import top.wkbin.filemanager.generated.resources.Res
 import top.wkbin.filemanager.generated.resources.app_logo
@@ -59,7 +69,20 @@ fun FrameWindowScope.CustomWindowFrame(
     var showAboutDialog by remember { mutableStateOf(false) }
     var aliasVersion by remember { mutableStateOf(0) }
     var renamingDevice by remember { mutableStateOf<AdbDevice?>(null) }
+    var isMaximized by remember { mutableStateOf(isWindowMaximized(window)) }
     val strings by StringsManager.strings.collectAsState()
+
+    InstallUndecoratedWindowResizer(window)
+
+    DisposableEffect(window) {
+        val stateListener = WindowStateListener {
+            isMaximized = isWindowMaximized(window)
+        }
+        window.addWindowStateListener(stateListener)
+        onDispose {
+            window.removeWindowStateListener(stateListener)
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -93,7 +116,7 @@ fun FrameWindowScope.CustomWindowFrame(
 
                         Spacer(modifier = Modifier.width(12.dp))
 
-                        // 应用标题
+                        // 应用标题（长无线设备名自动省略号截断，防止挤压右侧按钮）
                         val deviceLabel = remember(currentDevice, aliasVersion) {
                             currentDevice?.let { it.displayName(AppSettings.deviceAlias(it.deviceId)) }
                         } ?: strings.deviceNotConnected
@@ -102,10 +125,11 @@ fun FrameWindowScope.CustomWindowFrame(
                             style = FluentTheme.typography.bodyStrong.copy(
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = FluentTheme.colors.text.text.primary
+                            color = FluentTheme.colors.text.text.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
                         )
-
-                        Spacer(modifier = Modifier.weight(1f))
 
                         ThemeMenuView()
 
@@ -125,10 +149,11 @@ fun FrameWindowScope.CustomWindowFrame(
                         )
 
                         Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = strings.terminalOpen,
                             onClick = onTerminalClick,
                             enabled = currentDevice != null,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Code,
@@ -143,9 +168,10 @@ fun FrameWindowScope.CustomWindowFrame(
 
                         Spacer(modifier = Modifier.width(4.dp))
                         // 设置按钮
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = strings.settingsTitle,
                             onClick = onSettingsClick,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Settings,
@@ -156,9 +182,10 @@ fun FrameWindowScope.CustomWindowFrame(
 
                         Spacer(modifier = Modifier.width(4.dp))
                         // 关于按钮
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = strings.aboutTitle,
                             onClick = { showAboutDialog = true },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Regular.Info,
@@ -167,16 +194,17 @@ fun FrameWindowScope.CustomWindowFrame(
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
 
-                        // 窗口控制按钮区域
+                        // 窗口控制按钮区域（最小化 / 最大化还原 / 悬停红底关闭）
                         Row(
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // 最小化按钮
-                            IconButton(
+                            TooltipIconButton(
+                                tooltip = strings.windowMinimize,
                                 onClick = { window.isMinimized = true },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Regular.Subtract,
@@ -185,24 +213,25 @@ fun FrameWindowScope.CustomWindowFrame(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(4.dp))
-
-                            // 关闭按钮
-                            Surface(
-                                color = Color.Transparent,
-                                shape = FluentTheme.shapes.control,
-                                modifier = Modifier.size(40.dp)
+                            val maxTooltip = if (isMaximized) strings.windowRestore else strings.windowMaximize
+                            TooltipIconButton(
+                                tooltip = maxTooltip,
+                                onClick = {
+                                    toggleWindowMaximize(window)
+                                    isMaximized = isWindowMaximized(window)
+                                },
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                IconButton(
-                                    onClick = onCloseRequest
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Regular.Dismiss,
-                                        contentDescription = strings.windowClose,
-                                        tint = FluentTheme.colors.system.critical
-                                    )
-                                }
+                                WindowMaxRestoreGlyph(
+                                    isMaximized = isMaximized,
+                                    color = FluentTheme.colors.text.text.secondary
+                                )
                             }
+
+                            WindowCloseCaptionButton(
+                                tooltip = strings.windowClose,
+                                onClick = onCloseRequest
+                            )
                         }
                     }
                 }
@@ -286,8 +315,10 @@ private fun ThemeMenuView() {
         else -> Icons.Regular.WeatherSunny // 亮色模式
     }
     Box {
-        IconButton(
-            onClick = { showThemeMenu = true }
+        TooltipIconButton(
+            tooltip = strings.themeToggle,
+            onClick = { showThemeMenu = true },
+            modifier = Modifier.size(38.dp)
         ) {
             Icon(
                 imageVector = themeIcon,
@@ -382,8 +413,10 @@ private fun LanguageSwitchButton() {
     var showLanguageMenu by remember { mutableStateOf(false) }
     val strings by StringsManager.strings.collectAsState()
     Box {
-        IconButton(
-            onClick = { showLanguageMenu = true }
+        TooltipIconButton(
+            tooltip = strings.languageToggle,
+            onClick = { showLanguageMenu = true },
+            modifier = Modifier.size(38.dp)
         ) {
             Icon(
                 imageVector = Icons.Regular.Translate,
@@ -444,8 +477,10 @@ private fun DeviceMenuView(
     val strings by StringsManager.strings.collectAsState()
     Box {
         var showDevicesMenu by remember { mutableStateOf(false) }
-        IconButton(
-            onClick = { showDevicesMenu = true }
+        TooltipIconButton(
+            tooltip = strings.deviceToggle,
+            onClick = { showDevicesMenu = true },
+            modifier = Modifier.size(38.dp)
         ) {
             Icon(
                 imageVector = Icons.Regular.PlugConnected,
@@ -519,6 +554,98 @@ private fun DeviceMenuView(
                             contentDescription = null
                         )
                     }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(io.github.composefluent.ExperimentalFluentApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun TooltipIconButton(
+    tooltip: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    io.github.composefluent.component.TooltipBox(
+        tooltip = {
+            DialogSurface {
+                Text(tooltip, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+    ) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun WindowMaxRestoreGlyph(
+    isMaximized: Boolean,
+    color: Color
+) {
+    Canvas(modifier = Modifier.size(12.dp)) {
+        val stroke = Stroke(width = 1.35.dp.toPx())
+        if (!isMaximized) {
+            drawRect(
+                color = color,
+                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                size = Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
+                style = stroke
+            )
+        } else {
+            val boxSize = size.width - 3.5.dp.toPx()
+            val offset = 2.5.dp.toPx()
+            // Back window outline (top-right)
+            drawLine(color, Offset(offset, 0.8.dp.toPx()), Offset(offset + boxSize, 0.8.dp.toPx()), stroke.width)
+            drawLine(color, Offset(offset + boxSize, 0.8.dp.toPx()), Offset(offset + boxSize, 0.8.dp.toPx() + boxSize), stroke.width)
+            // Front window rect (bottom-left)
+            drawRect(
+                color = color,
+                topLeft = Offset(0.8.dp.toPx(), offset),
+                size = Size(boxSize, boxSize),
+                style = stroke
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class, io.github.composefluent.ExperimentalFluentApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun WindowCloseCaptionButton(
+    tooltip: String,
+    onClick: () -> Unit
+) {
+    var hovered by remember { mutableStateOf(false) }
+    io.github.composefluent.component.TooltipBox(
+        tooltip = {
+            DialogSurface {
+                Text(tooltip, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+    ) {
+        Surface(
+            color = if (hovered) Color(0xFFC42B1C) else Color.Transparent,
+            shape = FluentTheme.shapes.control,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(FluentTheme.shapes.control)
+                .onPointerEvent(PointerEventType.Enter) { hovered = true }
+                .onPointerEvent(PointerEventType.Exit) { hovered = false }
+                .clickable(onClick = onClick)
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Regular.Dismiss,
+                    contentDescription = tooltip,
+                    tint = if (hovered) Color.White else FluentTheme.colors.text.text.secondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

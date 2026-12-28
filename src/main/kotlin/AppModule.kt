@@ -3,6 +3,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import runtime.AdbStore
+import utils.AppDirectories
 import data.remote.adb.Adb
 import data.remote.adb.AdbDevicePoller
 import data.remote.adb.KadbAdb
@@ -23,7 +24,7 @@ val adbModule = module {
         ).absolutePath
     }
     single<Adb> {
-        KadbAdb(AdbImpl(get(named("adbPath")), get()), File(System.getProperty("user.home"), ".adbfilemanager/kadb"))
+        KadbAdb(AdbImpl(get(named("adbPath")), get()), AppDirectories.kadbDir)
     }
     single { AdbDevicePoller(get()) }
     single { AdbShellSessionFactory(get()) }

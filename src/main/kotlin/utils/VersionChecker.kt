@@ -17,14 +17,7 @@ object VersionChecker {
     private val json = Json { ignoreUnknownKeys = true }
 
     // 配置文件
-    private val configFile by lazy {
-        val userHome = System.getProperty("user.home")
-        val appDir = File(userHome, ".adbfilemanager")
-        if (!appDir.exists()) {
-            appDir.mkdirs()
-        }
-        File(appDir, "update_config.json")
-    }
+    private val configFile by lazy { AppDirectories.updateConfigFile }
 
     // 更新配置
     @Serializable
@@ -78,38 +71,37 @@ object VersionChecker {
                     return@withContext null
                 }
 
-                // 使用 OkHttp 替代 HttpClient
-                val client = OkHttpClient()
                 val request = Request.Builder()
                     .url(GITHUB_API_URL)
                     .header("Accept", "application/vnd.github.v3+json")
+                    .header("User-Agent", HttpClientProvider.USER_AGENT)
                     .build()
 
-                val response = client.newCall(request).execute()
+                HttpClientProvider.client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val responseBody = response.body.string()
+                        val release = json.decodeFromString<GitHubRelease>(responseBody)
+                        val latestVersion = release.tag_name.removePrefix("v")
 
-                if (response.isSuccessful) {
-                    val responseBody = response.body.string()
-                    val release = json.decodeFromString<GitHubRelease>(responseBody)
-                    val latestVersion = release.tag_name.removePrefix("v")
+                        // 如果用户已忽略此版本且不是强制检查，不再提示
+                        if (!forceCheck && config.ignoredVersion == latestVersion) {
+                            return@withContext null
+                        }
 
-                    // 如果用户已忽略此版本且不是强制检查，不再提示
-                    if (!forceCheck && config.ignoredVersion == latestVersion) {
-                        return@withContext null
-                    }
-
-                    // 比较版本号
-                    if (isNewerVersion(latestVersion, Constants.VERSION)) {
-                        UpdateInfo(
-                            version = latestVersion,
-                            downloadUrl = release.html_url,
-                            releaseNotes = release.body
-                        )
+                        // 比较版本号
+                        if (isNewerVersion(latestVersion, Constants.VERSION)) {
+                            UpdateInfo(
+                                version = latestVersion,
+                                downloadUrl = release.html_url,
+                                releaseNotes = release.body
+                            )
+                        } else {
+                            null
+                        }
                     } else {
+                        println("检查更新失败，HTTP状态码: ${response.code}")
                         null
                     }
-                } else {
-                    println("检查更新失败，HTTP状态码: ${response.code}")
-                    null
                 }
             } catch (e: Exception) {
                 println("检查更新失败: ${e.message}")

@@ -10,7 +10,9 @@ import view.fluent.*
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
@@ -46,113 +48,117 @@ fun PathNavigator(
     modifier: Modifier = Modifier,
     rootLabel: String? = null,
     showPathEditor: Boolean = true,
+    onEditClick: (() -> Unit)? = null,
     suggestPaths: (suspend (String) -> List<String>)? = null
 ) {
     val strings by StringsManager.strings.collectAsState()
-    // 是否应显示完整路径
     var showFullPath by remember { mutableStateOf(false) }
-    // 是否显示路径输入对话框
     var showPathInputDialog by remember { mutableStateOf(false) }
+    val breadcrumbScroll = rememberScrollState()
+
+    LaunchedEffect(currentPath) {
+        breadcrumbScroll.scrollTo(breadcrumbScroll.maxValue)
+    }
 
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 根目录按钮
-            PathItem(
-                text = rootLabel ?: strings.navRoot,
-                onClick = { onPathClick(-1) },
-                isLast = currentPath.isEmpty()
-            )
-
-            // 路径分隔符
-            if (currentPath.isNotEmpty()) {
-                Text(modifier = Modifier.padding(horizontal = 10.dp), text = "/", fontSize = 12.sp)
-            }
-
-            // 检查路径长度，如果过长则折叠
-            if (currentPath.size > 3 && !showFullPath) {
-                // 显示省略号按钮
-                PathItem(
-                    text = "...",
-                    onClick = { showFullPath = true },
-                    isSpecial = true
-                )
-
-                // 分隔符
-                Text(modifier = Modifier.padding(horizontal = 10.dp), text = "/", fontSize = 12.sp)
-
-                // 只显示最后两级路径
-                currentPath.takeLast(2).forEachIndexed { i, pathSegment ->
-                    val index = currentPath.size - 2 + i
-
-                    // 显示路径项
-                    PathItem(
-                        text = pathSegment,
-                        onClick = { onPathClick(index) },
-                        isLast = index == currentPath.size - 1
-                    )
-
-                    // 添加分隔符（除了最后一项）
-                    if (index < currentPath.size - 1) {
-                        Text(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            text = "/",
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            } else {
-                // 显示完整路径
-                currentPath.forEachIndexed { index, pathSegment ->
-                    // 显示路径项
-                    PathItem(
-                        text = pathSegment,
-                        onClick = { onPathClick(index) },
-                        isLast = index == currentPath.size - 1
-                    )
-
-                    // 添加分隔符（除了最后一项）
-                    if (index < currentPath.size - 1) {
-                        Text(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            text = "/",
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-
-                // 显示折叠按钮（如果路径很长）
-                if (currentPath.size > 3 && showFullPath) {
-                    TextButton(
-                        onClick = { showFullPath = false },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Text(
-                            text = strings.pathCollapse,
-                            style = FluentTheme.typography.caption,
-                            color = FluentTheme.colors.text.accent.primary
-                        )
-                    }
-                }
-            }
-
-            // 添加编辑按钮
-            if (showPathEditor) IconButton(
-                onClick = { showPathInputDialog = true },
-                modifier = Modifier.size(28.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .horizontalScroll(breadcrumbScroll),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Regular.Edit,
-                    contentDescription = strings.pathEdit,
-                    tint = FluentTheme.colors.text.text.secondary,
-                    modifier = Modifier.size(16.dp)
+                // 根目录按钮
+                PathItem(
+                    text = rootLabel ?: strings.navRoot,
+                    onClick = { onPathClick(-1) },
+                    isLast = currentPath.isEmpty()
                 )
+
+                // 路径分隔符
+                if (currentPath.isNotEmpty()) {
+                    Text(modifier = Modifier.padding(horizontal = 6.dp), text = "/", fontSize = 12.sp)
+                }
+
+                // 检查路径长度，如果过长则折叠
+                if (currentPath.size > 3 && !showFullPath) {
+                    PathItem(
+                        text = "...",
+                        onClick = { showFullPath = true },
+                        isSpecial = true
+                    )
+                    Text(modifier = Modifier.padding(horizontal = 6.dp), text = "/", fontSize = 12.sp)
+
+                    currentPath.takeLast(2).forEachIndexed { i, pathSegment ->
+                        val index = currentPath.size - 2 + i
+                        PathItem(
+                            text = pathSegment,
+                            onClick = { onPathClick(index) },
+                            isLast = index == currentPath.size - 1
+                        )
+                        if (index < currentPath.size - 1) {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                text = "/",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                } else {
+                    currentPath.forEachIndexed { index, pathSegment ->
+                        PathItem(
+                            text = pathSegment,
+                            onClick = { onPathClick(index) },
+                            isLast = index == currentPath.size - 1
+                        )
+                        if (index < currentPath.size - 1) {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                                text = "/",
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    if (currentPath.size > 3 && showFullPath) {
+                        TextButton(
+                            onClick = { showFullPath = false },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text(
+                                text = strings.pathCollapse,
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.accent.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 固定在右侧的编辑路径按钮，不随深层路径被挤出可视区域
+            if (showPathEditor) {
+                Spacer(Modifier.width(4.dp))
+                TooltipIconButton(
+                    tooltip = strings.pathEdit,
+                    onClick = {
+                        if (onEditClick != null) onEditClick() else showPathInputDialog = true
+                    },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Regular.Edit,
+                        contentDescription = strings.pathEdit,
+                        tint = FluentTheme.colors.text.text.secondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }

@@ -28,6 +28,8 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import model.FileItem
 import model.StringsManager
+import utils.ArchiveUtils
+import utils.SqliteReader
 import view.intent.FileManagerIntent
 import viewmodel.FileManagerViewModel
 
@@ -360,16 +362,57 @@ fun SearchDialog(
                                                     viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
                                                 }
                                             } else {
-                                                if (isImageFile(file.fileName)) {
-                                                    viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
-                                                } else if (isEditableFile(file.fileName)) {
-                                                    viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
+                                                when {
+                                                    isImageFile(file.fileName) ->
+                                                        viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+                                                    SqliteReader.isSqliteFile(file.fileName) ->
+                                                        viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
+                                                    ArchiveUtils.isPreviewableArchive(file.fileName) ->
+                                                        viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
+                                                    isEditableFile(file.fileName) ->
+                                                        viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
                                                 }
                                             }
                                             onDismiss()
                                         },
                                         onPreviewImage = {
                                             viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onPreviewArchive = {
+                                            viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onPreviewSqlite = {
+                                            viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onPreviewHex = {
+                                            viewModel.dispatch(FileManagerIntent.PreviewHex(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onOpenWithSystem = {
+                                            viewModel.dispatch(FileManagerIntent.OpenWithSystemApp(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onInspectApk = {
+                                            viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onInstallApk = {
+                                            viewModel.dispatch(FileManagerIntent.InstallApk(file.fileName))
+                                            onDismiss()
+                                        },
+                                        onRenameFile = {
+                                            viewModel.dispatch(FileManagerIntent.RequestRename(file))
+                                            onDismiss()
+                                        },
+                                        onCopyWithinDevice = {
+                                            viewModel.dispatch(FileManagerIntent.RequestCopy(file))
+                                            onDismiss()
+                                        },
+                                        onMoveWithinDevice = {
+                                            viewModel.dispatch(FileManagerIntent.RequestMove(file))
                                             onDismiss()
                                         },
                                         onEditFile = {

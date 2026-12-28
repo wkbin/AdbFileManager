@@ -13,8 +13,7 @@ data class ThumbnailCacheStats(
 object ThumbnailCacheManager {
     const val DEFAULT_MAX_CACHE_BYTES: Long = 150L * 1024L * 1024L
 
-    fun defaultCacheDir(): File =
-        File(System.getProperty("user.home"), ".adbfilemanager/thumbnails")
+    fun defaultCacheDir(): File = AppDirectories.thumbnailsDir
 
     fun inspectStats(cacheDir: File = defaultCacheDir()): ThumbnailCacheStats {
         if (!cacheDir.isDirectory) return ThumbnailCacheStats(0, 0L)

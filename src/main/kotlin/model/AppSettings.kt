@@ -172,19 +172,28 @@ object AppSettings {
     }
 
     suspend fun testAdbVersion(executablePath: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val strings = StringsManager.strings.value
+        var process: Process? = null
         try {
-            val process = ProcessBuilder(executablePath, "version")
+            val started = ProcessBuilder(executablePath, "version")
                 .redirectErrorStream(true)
                 .start()
-            val output = process.inputStream.bufferedReader().readText().trim()
-            val exitCode = process.waitFor()
+            process = started
+            val output = started.inputStream.bufferedReader().use { it.readText().trim() }
+            val finished = started.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                started.destroyForcibly()
+                return@withContext false to "${strings.settingsTestFailed} (timeout)"
+            }
+            val exitCode = started.exitValue()
             if (exitCode == 0 && output.contains("Android Debug Bridge", ignoreCase = true)) {
                 true to output
             } else {
-                false to (if (output.isNotEmpty()) output else "执行失败，返回码: $exitCode")
+                false to (if (output.isNotEmpty()) output else "${strings.settingsTestFailed} (exitCode=$exitCode)")
             }
         } catch (e: Exception) {
-            false to "无法执行: ${e.message ?: "未知错误"}"
+            process?.destroyForcibly()
+            false to "${strings.settingsTestFailed}: ${e.message ?: ""}"
         }
     }
 
@@ -229,17 +238,37 @@ object AppSettings {
             runCatching { preferences.putFloat(KEY_LOCAL_PANE_RATIO, value.coerceIn(0.25f, 0.75f)) }
         }
 
-    /** 自定义设备备注名 */
-    fun deviceAlias(deviceId: String): String =
-        runCatching { preferences.get(KEY_DEVICE_ALIAS_PREFIX + deviceId, "") }.getOrDefault("")
+    /** 自定义设备备注名（使用 SHA-256 Key 避免无线 mDNS 长设备名超出 Preferences 80 字符上限，并兼容迁移旧数据） */
+    fun deviceAlias(deviceId: String): String = runCatching {
+        val aliasesNode = preferences.node("deviceAliases")
+        val hashedKey = remoteDirectoryKey(deviceId)
+        val saved = aliasesNode.get(hashedKey, "")
+        if (saved.isNotBlank()) return@runCatching saved
+        val legacyKey = KEY_DEVICE_ALIAS_PREFIX + deviceId
+        if (legacyKey.length <= Preferences.MAX_KEY_LENGTH) {
+            val legacy = preferences.get(legacyKey, "")
+            if (legacy.isNotBlank()) {
+                aliasesNode.put(hashedKey, legacy)
+                preferences.remove(legacyKey)
+                return@runCatching legacy
+            }
+        }
+        ""
+    }.getOrDefault("")
 
     fun setDeviceAlias(deviceId: String, alias: String) {
         runCatching {
+            val aliasesNode = preferences.node("deviceAliases")
+            val hashedKey = remoteDirectoryKey(deviceId)
             val trimmed = alias.trim()
             if (trimmed.isEmpty()) {
-                preferences.remove(KEY_DEVICE_ALIAS_PREFIX + deviceId)
+                aliasesNode.remove(hashedKey)
             } else {
-                preferences.put(KEY_DEVICE_ALIAS_PREFIX + deviceId, trimmed)
+                aliasesNode.put(hashedKey, trimmed)
+            }
+            val legacyKey = KEY_DEVICE_ALIAS_PREFIX + deviceId
+            if (legacyKey.length <= Preferences.MAX_KEY_LENGTH) {
+                preferences.remove(legacyKey)
             }
         }
     }

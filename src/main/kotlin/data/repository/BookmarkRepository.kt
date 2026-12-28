@@ -5,20 +5,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import model.Bookmark
+import utils.AppDirectories
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
-class BookmarkRepository {
-    private val bookmarksFile: File by lazy {
-        val appDataDir = File(System.getProperty("user.home"), ".adbfilemanager")
-        if (!appDataDir.exists()) {
-            appDataDir.mkdirs()
-        }
-        File(appDataDir, "bookmarks.json")
-    }
+class BookmarkRepository(
+    private val bookmarksFile: File = AppDirectories.bookmarksFile
+) {
+    private val writeMutex = Mutex()
 
     private val json = Json {
         prettyPrint = true
@@ -46,30 +47,53 @@ class BookmarkRepository {
         }
     }
 
-    private fun saveBookmarks() {
+    private fun saveBookmarksSnapshot(snapshot: List<Bookmark>) {
         try {
-            val content = json.encodeToString(_bookmarks.value)
-            bookmarksFile.writeText(content)
+            val parent = bookmarksFile.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            val content = json.encodeToString(snapshot)
+            val staging = Files.createTempFile(
+                (parent ?: File(".")).toPath(),
+                ".bookmarks-",
+                ".tmp"
+            )
+            try {
+                Files.writeString(staging, content)
+                Files.move(staging, bookmarksFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staging)
+            }
         } catch (e: Exception) {
             println("Failed to save bookmarks: ${e.message}")
         }
     }
 
     suspend fun addBookmark(name: String, path: String, deviceId: String? = null): Bookmark = withContext(Dispatchers.IO) {
-        val bookmark = Bookmark(name = name, path = path, deviceId = deviceId)
-        _bookmarks.update { currentList -> listOf(bookmark) + currentList }
-        saveBookmarks()
-        bookmark
+        writeMutex.withLock {
+            val bookmark = Bookmark(name = name.trim(), path = path, deviceId = deviceId)
+            val updated = listOf(bookmark) + _bookmarks.value.filterNot { it.path == path && it.deviceId == deviceId }
+            _bookmarks.value = updated
+            saveBookmarksSnapshot(updated)
+            bookmark
+        }
     }
 
     suspend fun removeBookmark(bookmark: Bookmark) = withContext(Dispatchers.IO) {
-        _bookmarks.update { currentList -> currentList.filterNot { it == bookmark } }
-        saveBookmarks()
+        writeMutex.withLock {
+            val updated = _bookmarks.value.filterNot { it == bookmark }
+            _bookmarks.value = updated
+            saveBookmarksSnapshot(updated)
+        }
     }
 
-    suspend fun removeBookmarkByPath(path: String) = withContext(Dispatchers.IO) {
-        _bookmarks.update { currentList -> currentList.filterNot { it.path == path } }
-        saveBookmarks()
+    suspend fun removeBookmarkByPath(path: String, deviceId: String? = null) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            val updated = _bookmarks.value.filterNot {
+                it.path == path && (deviceId == null || it.deviceId == deviceId)
+            }
+            _bookmarks.value = updated
+            saveBookmarksSnapshot(updated)
+        }
     }
 
     suspend fun isBookmarked(path: String): Boolean {

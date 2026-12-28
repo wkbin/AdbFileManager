@@ -35,6 +35,8 @@ import model.BatteryInfo
 import model.DeviceDetailedInfo
 import model.RebootMode
 import model.StorageInfo
+import model.Strings
+import model.StringsManager
 
 @Composable
 fun DeviceInfoDialog(
@@ -47,6 +49,7 @@ fun DeviceInfoDialog(
 ) {
     if (!visible) return
 
+    val strings by StringsManager.strings.collectAsState()
     var confirmRebootMode by remember { mutableStateOf<RebootMode?>(null) }
     val scrollState = rememberScrollState()
 
@@ -81,14 +84,14 @@ fun DeviceInfoDialog(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "设备状态与信息仪表盘",
+                            text = strings.deviceInfoTitle,
                             style = FluentTheme.typography.subtitle,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
                             text = if (deviceInfo != null && deviceInfo.model.isNotEmpty())
                                 "${deviceInfo.manufacturer} ${deviceInfo.model} (${deviceInfo.deviceName})"
-                            else "Android 设备",
+                            else strings.panelRight,
                             style = FluentTheme.typography.caption,
                             color = FluentTheme.colors.text.text.secondary
                         )
@@ -97,11 +100,11 @@ fun DeviceInfoDialog(
                         if (isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Regular.ArrowClockwise, contentDescription = "刷新")
+                            Icon(Icons.Regular.ArrowClockwise, contentDescription = strings.commonRefresh)
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Regular.Dismiss, contentDescription = "关闭")
+                        Icon(Icons.Regular.Dismiss, contentDescription = strings.appClose)
                     }
                 }
 
@@ -114,13 +117,13 @@ fun DeviceInfoDialog(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator()
                             Spacer(Modifier.height(12.dp))
-                            Text("正在读取设备硬件与状态信息...", style = FluentTheme.typography.body)
+                            Text(strings.deviceInfoLoading, style = FluentTheme.typography.body)
                         }
                     }
                 } else if (deviceInfo != null) {
                     ScrollableColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    scrollState = scrollState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        scrollState = scrollState,
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         // 1. Basic Device Specs Card
@@ -133,14 +136,14 @@ fun DeviceInfoDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Regular.Phone, contentDescription = null, tint = FluentTheme.colors.text.accent.primary)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("系统与硬件规格", style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
+                                    Text(strings.deviceInfoSpecs, style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.weight(1f))
                                     Surface(
                                         shape = FluentTheme.shapes.control,
                                         color = if (deviceInfo.isRooted) FluentTheme.colors.system.successBackground else FluentTheme.colors.subtleFill.secondary
                                     ) {
                                         Text(
-                                            text = if (deviceInfo.isRooted) "已 Root" else "未 Root (标准)",
+                                            text = if (deviceInfo.isRooted) strings.deviceRooted else strings.deviceUnrooted,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (deviceInfo.isRooted) FluentTheme.colors.system.success else FluentTheme.colors.text.text.secondary,
@@ -152,27 +155,27 @@ fun DeviceInfoDialog(
                                 Spacer(Modifier.height(12.dp))
 
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    InfoItem(label = "设备型号", value = deviceInfo.model.ifEmpty { "未知" }, modifier = Modifier.weight(1f))
-                                    InfoItem(label = "制造商/品牌", value = "${deviceInfo.manufacturer} / ${deviceInfo.brand}".trim('/'), modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceModelLabel, value = deviceInfo.model.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceBrandLabel, value = "${deviceInfo.manufacturer} / ${deviceInfo.brand}".trim(' ', '/').ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    InfoItem(label = "Android 系统", value = "Android ${deviceInfo.androidVersion} (API ${deviceInfo.sdkInt})", modifier = Modifier.weight(1f))
-                                    InfoItem(label = "CPU 架构", value = deviceInfo.abi.ifEmpty { "未知" }, modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceOsLabel, value = "Android ${deviceInfo.androidVersion} (API ${deviceInfo.sdkInt})", modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceAbiLabel, value = deviceInfo.abi.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    InfoItem(label = "屏幕分辨率", value = deviceInfo.screenSize.ifEmpty { "未知" }, modifier = Modifier.weight(1f))
-                                    InfoItem(label = "屏幕密度 (DPI)", value = deviceInfo.density.ifEmpty { "未知" }, modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceScreenSizeLabel, value = deviceInfo.screenSize.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
+                                    InfoItem(label = strings.deviceScreenDensityLabel, value = deviceInfo.density.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
                                 }
                             }
                         }
 
                         // 2. Battery & Health Card
-                        BatteryCard(deviceInfo.battery)
+                        BatteryCard(deviceInfo.battery, strings)
 
                         // 3. Storage Card
-                        StorageCard(deviceInfo.internalStorage)
+                        StorageCard(deviceInfo.internalStorage, strings)
 
                         // 4. Quick Power Controls
                         Card(
@@ -184,7 +187,7 @@ fun DeviceInfoDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Regular.Power, contentDescription = null, tint = FluentTheme.colors.text.accent.primary)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("电源与重启控制", style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
+                                    Text(strings.deviceInfoPower, style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 Row(
@@ -197,7 +200,7 @@ fun DeviceInfoDialog(
                                     ) {
                                         Icon(Icons.Regular.ArrowSync, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("常规重启")
+                                        Text(strings.rebootNormal)
                                     }
                                     OutlinedButton(
                                         onClick = { confirmRebootMode = RebootMode.RECOVERY },
@@ -205,7 +208,7 @@ fun DeviceInfoDialog(
                                     ) {
                                         Icon(Icons.Regular.Wrench, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("重启 Recovery")
+                                        Text(strings.rebootRecovery)
                                     }
                                     OutlinedButton(
                                         onClick = { confirmRebootMode = RebootMode.BOOTLOADER },
@@ -213,7 +216,7 @@ fun DeviceInfoDialog(
                                     ) {
                                         Icon(Icons.Regular.Flash, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("重启 Bootloader")
+                                        Text(strings.rebootBootloader)
                                     }
                                 }
                             }
@@ -227,7 +230,7 @@ fun DeviceInfoDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     Button(onClick = onDismiss) {
-                        Text("关闭")
+                        Text(strings.appClose)
                     }
                 }
             }
@@ -239,8 +242,8 @@ fun DeviceInfoDialog(
         AlertDialog(
             onDismissRequest = { confirmRebootMode = null },
             icon = { Icon(Icons.Regular.Warning, contentDescription = null, tint = FluentTheme.colors.system.critical) },
-            title = { Text("确认执行${mode.displayName}？") },
-            text = { Text("重启设备将导致 ADB 连接断开。请确保已保存所有未完成的工作。") },
+            title = { Text(strings.rebootConfirmTitle(mode.localizedName(strings))) },
+            text = { Text(strings.rebootConfirmMessage) },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = FluentTheme.colors.system.critical),
@@ -253,12 +256,12 @@ fun DeviceInfoDialog(
                         }
                     }
                 ) {
-                    Text("立即重启")
+                    Text(strings.rebootConfirmNow)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmRebootMode = null }) {
-                    Text("取消")
+                    Text(strings.fileCancel)
                 }
             }
         )
@@ -274,7 +277,7 @@ private fun InfoItem(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun BatteryCard(battery: BatteryInfo) {
+private fun BatteryCard(battery: BatteryInfo, strings: Strings) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = FluentTheme.shapes.overlay,
@@ -284,10 +287,10 @@ private fun BatteryCard(battery: BatteryInfo) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Regular.BatteryCharge, contentDescription = null, tint = FluentTheme.colors.text.accent.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("电池状态与健康", style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
+                Text(strings.batterySectionTitle, style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = if (battery.level >= 0) "${battery.percentage}%" else "未知",
+                    text = if (battery.level >= 0) "${battery.percentage}%" else strings.appManagerUnknown,
                     style = FluentTheme.typography.subtitle,
                     fontWeight = FontWeight.Bold,
                     color = when {
@@ -314,20 +317,20 @@ private fun BatteryCard(battery: BatteryInfo) {
             Spacer(Modifier.height(12.dp))
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                InfoItem(label = "充电状态", value = battery.status, modifier = Modifier.weight(1f))
-                InfoItem(label = "供电来源", value = battery.powerSource, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.batteryStatusLabel, value = battery.status.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.batteryPowerSourceLabel, value = battery.powerSource.ifEmpty { strings.appManagerUnknown }, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
-                InfoItem(label = "电池温度", value = if (battery.temperature > 0) "${battery.temperature} °C" else "未知", modifier = Modifier.weight(1f))
-                InfoItem(label = "电压 / 健康度", value = "${if (battery.voltage > 0) "${battery.voltage} mV" else "未知"} / ${battery.health}", modifier = Modifier.weight(1f))
+                InfoItem(label = strings.batteryTempLabel, value = if (battery.temperature > 0) "${battery.temperature} °C" else strings.appManagerUnknown, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.batteryVoltageHealthLabel, value = "${if (battery.voltage > 0) "${battery.voltage} mV" else strings.appManagerUnknown} / ${battery.health.ifEmpty { strings.appManagerUnknown }}", modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun StorageCard(storage: StorageInfo) {
+private fun StorageCard(storage: StorageInfo, strings: Strings) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = FluentTheme.shapes.overlay,
@@ -337,10 +340,10 @@ private fun StorageCard(storage: StorageInfo) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Regular.Storage, contentDescription = null, tint = FluentTheme.colors.text.accent.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("内部存储容量 (/data)", style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
+                Text(strings.storageSectionTitle, style = FluentTheme.typography.bodyStrong, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${(storage.usedPercent * 100).toInt()}% 已使用",
+                    text = strings.storageUsedPercentText((storage.usedPercent * 100).toInt()),
                     style = FluentTheme.typography.body,
                     fontWeight = FontWeight.SemiBold,
                     color = if (storage.usedPercent > 0.9f) FluentTheme.colors.system.critical else FluentTheme.colors.text.accent.primary
@@ -356,9 +359,9 @@ private fun StorageCard(storage: StorageInfo) {
 
             Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
-                InfoItem(label = "已使用空间", value = storage.usedFormatted, modifier = Modifier.weight(1f))
-                InfoItem(label = "剩余可用空间", value = storage.freeFormatted, modifier = Modifier.weight(1f))
-                InfoItem(label = "存储总容量", value = storage.totalFormatted, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.storageUsedLabel, value = storage.usedFormatted, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.storageFreeLabel, value = storage.freeFormatted, modifier = Modifier.weight(1f))
+                InfoItem(label = strings.storageTotalLabel, value = storage.totalFormatted, modifier = Modifier.weight(1f))
             }
         }
     }

@@ -112,6 +112,7 @@ fun FileItemContextMenu(
     file: FileItem,
     expanded: Boolean,
     onDismiss: () -> Unit,
+    onEditFile: (() -> Unit)? = null,
     onInstallApk: () -> Unit = {},
     onInspectApk: (() -> Unit)? = null,
     onPreviewImage: () -> Unit = {},
@@ -137,6 +138,10 @@ fun FileItemContextMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
     ) {
+        if (!file.isDir && onEditFile != null) DropdownMenuItem(
+            text = { Text(strings.fileEdit) },
+            onClick = { onDismiss(); onEditFile() }
+        )
         if (isApk) DropdownMenuItem(
             text = { Text(strings.fileInstallApk) },
             onClick = { onDismiss(); onInstallApk() }
@@ -532,6 +537,7 @@ fun FileListItem(
                         file = file,
                         expanded = showMoreMenu,
                         onDismiss = { showMoreMenu = false },
+                        onEditFile = if (isEditable) onEditFile else null,
                         onInstallApk = onInstallApk,
                         onInspectApk = onInspectApk,
                         onPreviewImage = onPreviewImage,
@@ -600,6 +606,9 @@ fun FileGridTile(
     isSelected: Boolean,
     fetchThumbnail: suspend () -> File?,
     onClick: () -> Unit,
+    isHighlighted: Boolean = false,
+    dragModifier: Modifier = Modifier,
+    onEditFile: (() -> Unit)? = null,
     onInstallApk: () -> Unit = {},
     onInspectApk: (() -> Unit)? = null,
     onPreviewImage: () -> Unit = {},
@@ -620,6 +629,7 @@ fun FileGridTile(
     allowDownload: Boolean = true
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
+    var isHovered by remember { mutableStateOf(false) }
     val isImage = !file.isDir && isImageFile(file.fileName)
     val thumbnailBitmap by produceState<ImageBitmap?>(
         initialValue = null,
@@ -637,6 +647,18 @@ fun FileGridTile(
         } else null
     }
 
+    val backgroundColor = when {
+        isSelected -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.12f)
+        isHighlighted -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.08f)
+        isHovered -> FluentTheme.colors.subtleFill.secondary
+        else -> FluentTheme.colors.background.solid.tertiary
+    }
+    val tileBorder = when {
+        isSelected || isHighlighted -> BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary)
+        isHovered -> BorderStroke(1.dp, FluentTheme.colors.text.accent.primary.copy(alpha = 0.5f))
+        else -> null
+    }
+
     Box {
         Card(
             modifier = Modifier
@@ -645,17 +667,23 @@ fun FileGridTile(
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
-                            if (!selectionMode && allowAdministrativeActions &&
-                                event.type == PointerEventType.Press && event.buttons.isSecondaryPressed
-                            ) {
-                                event.changes.forEach { it.consume() }
-                                showContextMenu = true
+                            when (event.type) {
+                                PointerEventType.Enter -> isHovered = true
+                                PointerEventType.Exit -> isHovered = false
+                                PointerEventType.Press -> {
+                                    if (!selectionMode && allowAdministrativeActions && event.buttons.isSecondaryPressed) {
+                                        event.changes.forEach { it.consume() }
+                                        showContextMenu = true
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                .then(dragModifier)
                 .clickable(onClick = onClick),
-            border = if (isSelected) BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary) else null,
+            border = tileBorder,
+            colors = CardDefaults.cardColors(containerColor = backgroundColor),
             shape = FluentTheme.shapes.control
         ) {
             Column(
@@ -721,6 +749,7 @@ fun FileGridTile(
                 file = file,
                 expanded = showContextMenu,
                 onDismiss = { showContextMenu = false },
+                onEditFile = onEditFile,
                 onInstallApk = onInstallApk,
                 onInspectApk = onInspectApk,
                 onPreviewImage = onPreviewImage,

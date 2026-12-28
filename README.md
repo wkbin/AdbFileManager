@@ -79,7 +79,7 @@ Native packages must be built on their corresponding operating system:
 | Platform | Installer | Additional packaging tools |
 | --- | --- | --- |
 | Windows x64 | `.msi` | WiX Toolset 3.x (`candle.exe` and `light.exe` on PATH) |
-| macOS x64 | `.dmg` | macOS packaging tools |
+| macOS arm64 / x64 | `.dmg` | macOS packaging tools |
 | Linux x64 | `.deb` | `fakeroot` and Debian packaging tools |
 
 Release installers are written under `build/compose/binaries/main-release/`. The GitHub Actions workflow configures the runner tools for each platform.
@@ -88,7 +88,7 @@ Release installers are written under `build/compose/binaries/main-release/`. The
 
 GitHub Actions runs tests on Windows, macOS, and Linux for pushes to `main` and pull requests.
 
-To publish installers, update `Constants.VERSION` in `src/main/kotlin/Constants.kt` and `nativeDistributions.packageVersion` in `build.gradle.kts` to the same `X.Y.Z` version. Commit those changes together with the workflow, then publish a GitHub Release with the matching `vX.Y.Z` or `X.Y.Z` tag. After all three builds pass, the workflow attaches x64 Windows `.msi`, macOS `.dmg`, and Linux `.deb` installers to that release.
+To publish installers, update `Constants.VERSION` in `src/main/kotlin/Constants.kt` and `app.version` in `gradle.properties` to the same `X.Y.Z` version. Commit those changes together with the workflow, then publish a GitHub Release with the matching `vX.Y.Z` or `X.Y.Z` tag. After all builds pass, the workflow attaches Windows `.msi`, macOS (`arm64` and `x64`) `.dmg`, and Linux `.deb` installers to that release.
 
 You can also run **Build and release desktop apps** manually from the Actions tab to build downloadable workflow artifacts. The installers include a Java runtime and are unsigned. A tag push alone does not publish installers; publish the GitHub Release or run the workflow manually. On failure, inspect the `reports-<platform>` artifact, including `build/compose/logs/` for native packaging errors.
 

@@ -15,13 +15,7 @@ import javax.swing.SwingUtilities
  */
 object CrashHandler {
 
-    private val logDir: File by lazy {
-        val appDataDir = File(System.getProperty("user.home"), ".adbfilemanager/logs")
-        if (!appDataDir.exists()) {
-            appDataDir.mkdirs()
-        }
-        appDataDir
-    }
+    private val logDir: File by lazy { AppDirectories.logsDir }
 
     private val crashLogFile: File by lazy {
         File(logDir, "crash.log")
@@ -32,6 +26,19 @@ object CrashHandler {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             handleCrash(thread, throwable)
         }
+    }
+
+    private const val MAX_LOG_BYTES = 2L * 1024L * 1024L
+
+    private fun appendWithRotation(content: String) {
+        if (crashLogFile.isFile && crashLogFile.length() >= MAX_LOG_BYTES) {
+            val rotated = File(logDir, "crash.log.1")
+            runCatching {
+                rotated.delete()
+                crashLogFile.renameTo(rotated)
+            }
+        }
+        crashLogFile.appendText(content)
     }
 
     fun logError(message: String, throwable: Throwable? = null) {
@@ -46,7 +53,7 @@ object CrashHandler {
         System.err.println(logContent)
 
         try {
-            crashLogFile.appendText(logContent + "\n")
+            appendWithRotation(logContent + "\n")
         } catch (e: Exception) {
             System.err.println("Failed to write to crash log: ${e.message}")
         }
@@ -75,30 +82,52 @@ object CrashHandler {
 
         // 写入崩溃日志文件
         try {
-            crashLogFile.appendText(crashReport)
+            appendWithRotation(crashReport)
         } catch (e: Exception) {
             System.err.println("Failed to write crash log to ${crashLogFile.absolutePath}: ${e.message}")
         }
 
-        // 弹出系统级 Swing 错误对话框提示用户
+        // 弹出系统级 Swing 错误对话框提示用户（注意区分 EDT 与后台线程，避免 invokeAndWait 自死锁）
         try {
-            val shortMessage = """
+            val isEnglish = runCatching {
+                Locale.getDefault().language.lowercase() != "zh" &&
+                    model.AppSettings.languageCode != "zh"
+            }.getOrDefault(false)
+            val detailReason = "${throwable::class.java.simpleName}: ${throwable.message ?: if (isEnglish) "No details" else "无详细信息"}"
+            val dialogTitle = if (isEnglish) "AdbFileManager Fatal Error" else "AdbFileManager 启动/运行时错误"
+            val shortMessage = if (isEnglish) {
+                """
+                The application encountered an unexpected fatal error and must close.
+                
+                Reason: $detailReason
+                
+                Crash log saved to:
+                ${crashLogFile.absolutePath}
+                """.trimIndent()
+            } else {
+                """
                 应用程序遇到严重错误被迫停止运行。
                 
-                错误原因: ${throwable::class.java.simpleName}: ${throwable.message ?: "无详细信息"}
+                错误原因: $detailReason
                 
                 详细崩溃日志已保存至:
                 ${crashLogFile.absolutePath}
-            """.trimIndent()
+                """.trimIndent()
+            }
 
             if (!GraphicsEnvironmentUtils.isHeadless()) {
-                SwingUtilities.invokeAndWait {
+                val showAlert = Runnable {
                     JOptionPane.showMessageDialog(
                         null,
                         shortMessage,
-                        "AdbFileManager 启动/运行时错误",
+                        dialogTitle,
                         JOptionPane.ERROR_MESSAGE
                     )
+                }
+                if (SwingUtilities.isEventDispatchThread()) {
+                    showAlert.run()
+                } else {
+                    SwingUtilities.invokeAndWait(showAlert)
                 }
             }
         } catch (_: Throwable) {

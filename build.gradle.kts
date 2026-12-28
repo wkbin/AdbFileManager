@@ -6,8 +6,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val appVersion = providers.gradleProperty("app.version").orElse("3.3.0").get()
+
 group = "top.wkbin"
-version = "1.0-SNAPSHOT"
+version = appVersion
 
 repositories {
     mavenCentral()
@@ -15,17 +17,6 @@ repositories {
         content { includeGroup("com.github.Flyfish233") }
     }
     google()
-}
-
-// Configure source sets to exclude old UI files
-kotlin {
-    sourceSets {
-        main {
-            kotlin {
-                exclude("**/ui/**")
-            }
-        }
-    }
 }
 
 
@@ -79,7 +70,7 @@ compose.desktop {
                 System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> "AdbFileManager-win"
                 else -> "AdbFileManager"
             }
-            packageVersion = "3.3.0"
+            packageVersion = appVersion
             description = "FileManager For Desktop"
             copyright = "Copyright 2023 Kebin Wang. All rights reserved."
             vendor = "Kebin Wang"
@@ -90,7 +81,6 @@ compose.desktop {
                 "java.logging",
                 "java.management",
                 "java.naming",
-                "java.sql",
                 "java.xml",
                 "jdk.unsupported",
                 "jdk.crypto.ec"

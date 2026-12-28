@@ -1,9 +1,14 @@
 package data.remote.adb
 
+data class PendingAdbDevice(
+    val deviceId: String,
+    val state: String
+)
 
 interface Adb {
     fun getAdbPath(): String
     suspend fun devices(): List<String>
+    suspend fun pendingDevices(): List<PendingAdbDevice> = emptyList()
     suspend fun wifiState(deviceId: String): AdbWifiState
     suspend fun connect(ipAddress: String, port: String): AdbWifiState
     suspend fun pair(ipAddress: String, port: String, code: String): List<String>

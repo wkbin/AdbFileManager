@@ -49,8 +49,10 @@ import io.github.composefluent.icons.regular.Play
 import io.github.composefluent.icons.regular.Search
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import model.AppSettings
@@ -118,35 +120,61 @@ fun LogcatPanel(
 ) {
     val strings by StringsManager.strings.collectAsState()
     val entries = remember(streamKey) { mutableStateListOf<LogcatEntry>() }
+    var entriesRevision by remember(streamKey) { mutableStateOf(0) }
     var minLevel by remember { mutableStateOf(LogLevel.VERBOSE) }
     var filterQuery by remember { mutableStateOf("") }
     var processQuery by remember { mutableStateOf("") }
     var processes by remember { mutableStateOf(emptyMap<String, String>()) }
     var paused by remember { mutableStateOf(false) }
     var autoScroll by remember { mutableStateOf(true) }
-    var nextId by remember(streamKey) { mutableStateOf(1L) }
     var exportError by remember { mutableStateOf<String?>(null) }
     var exportSuccessPath by remember { mutableStateOf<String?>(null) }
+    var filteredEntries by remember(streamKey) { mutableStateOf<List<LogcatEntry>>(emptyList()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(streamKey) {
         entries.clear()
-        nextId = 1L
-        try {
-            logcatFlowProvider().collect { line ->
-                if (!paused) {
-                    val entry = LogcatParser.parseLine(nextId++, line)
-                    entries += entry
-                    if (entries.size > 3000) {
-                        entries.removeRange(0, entries.size - 3000)
+        filteredEntries = emptyList()
+        entriesRevision++
+        var nextId = 1L
+        val lineChannel = Channel<String>( capacity = Channel.BUFFERED )
+        val collectorJob = launch(Dispatchers.IO) {
+            try {
+                logcatFlowProvider().collect { line ->
+                    if (!paused) {
+                        lineChannel.send(line)
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The device may disconnect while the panel is open.
+            } finally {
+                lineChannel.close()
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // The device may disconnect while the panel is open.
+        }
+        try {
+            val batch = ArrayList<LogcatEntry>(256)
+            while (isActive) {
+                val first = lineChannel.receiveCatching().getOrNull() ?: break
+                batch.clear()
+                batch.add(LogcatParser.parseLine(nextId++, first))
+                val deadlineNs = System.nanoTime() + 75_000_000L // 75ms coalescing window
+                while (batch.size < 500 && System.nanoTime() < deadlineNs) {
+                    val extra = lineChannel.tryReceive().getOrNull() ?: break
+                    batch.add(LogcatParser.parseLine(nextId++, extra))
+                }
+                if (!paused && batch.isNotEmpty()) {
+                    entries.addAll(batch)
+                    if (entries.size > MAX_LOGCAT_ENTRIES) {
+                        entries.removeRange(0, entries.size - MAX_LOGCAT_ENTRIES)
+                    }
+                    entriesRevision++
+                }
+            }
+        } finally {
+            collectorJob.cancel()
         }
     }
 
@@ -164,21 +192,29 @@ fun LogcatPanel(
         }
     }
 
-    val snapshot = entries.toList()
-    val filteredEntries = remember(snapshot, minLevel, filterQuery, processQuery, processes) {
+    LaunchedEffect(entriesRevision, minLevel, filterQuery, processQuery, processes) {
+        val snapshot = entries.toList()
         val q = filterQuery.trim()
         val process = processQuery.trim()
-        entries.filter { entry ->
-            entry.level.priority >= minLevel.priority &&
-                (process.isEmpty() || if (process.all(Char::isDigit)) {
-                    entry.pid == process
-                } else {
-                    processes[entry.pid]?.let { it == process || it.startsWith("$process:") } == true
-                }) &&
-                (q.isEmpty() ||
-                    entry.tag.contains(q, ignoreCase = true) ||
-                    entry.message.contains(q, ignoreCase = true) ||
-                    entry.pid.contains(q, ignoreCase = true))
+        val procSnapshot = processes
+        val levelSnap = minLevel
+        filteredEntries = withContext(Dispatchers.Default) {
+            if (levelSnap == LogLevel.VERBOSE && q.isEmpty() && process.isEmpty()) {
+                snapshot
+            } else {
+                snapshot.filter { entry ->
+                    entry.level.priority >= levelSnap.priority &&
+                        (process.isEmpty() || if (process.all(Char::isDigit)) {
+                            entry.pid == process
+                        } else {
+                            procSnapshot[entry.pid]?.let { it == process || it.startsWith("$process:") } == true
+                        }) &&
+                        (q.isEmpty() ||
+                            entry.tag.contains(q, ignoreCase = true) ||
+                            entry.message.contains(q, ignoreCase = true) ||
+                            entry.pid.contains(q, ignoreCase = true))
+                }
+            }
         }
     }
 
@@ -217,6 +253,8 @@ fun LogcatPanel(
             }
             OutlinedButton(onClick = {
                 entries.clear()
+                filteredEntries = emptyList()
+                entriesRevision++
                 scope.launch(Dispatchers.IO) { runCatching { onClearDeviceLogcat() } }
             }) {
                 Icon(Icons.Regular.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -309,13 +347,13 @@ fun LogcatPanel(
                 .background(FluentTheme.colors.background.solid.base)
                 .padding(8.dp)
         ) {
-            SelectionContainer {
-                ScrollableList(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(filteredEntries, key = { it.id }) { entry ->
+            ScrollableList(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(filteredEntries, key = { it.id }) { entry ->
+                    SelectionContainer {
                         Text(
                             text = entry.rawLine,
                             color = logLevelColor(entry.level),
@@ -329,6 +367,8 @@ fun LogcatPanel(
         }
     }
 }
+
+private const val MAX_LOGCAT_ENTRIES = 3000
 
 @Composable
 private fun logLevelColor(level: LogLevel): Color = when (level) {

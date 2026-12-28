@@ -27,6 +27,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -251,7 +256,19 @@ fun MultiDeviceBroadcastDialog(
                                 singleLine = true,
                                 placeholder = { Text(strings.multiDeviceCommandPlaceholder) },
                                 leadingIcon = { Icon(Icons.Regular.Code, contentDescription = null) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                        ) {
+                                            val cmd = command.trim()
+                                            if (!isRunning && selectedDevices.isNotEmpty() && cmd.isNotEmpty()) {
+                                                executeBroadcast { dev -> onRunShell(dev, cmd).joinToString("\n") }
+                                            }
+                                            true
+                                        } else false
+                                    }
                             )
                             Box {
                                 OutlinedButton(onClick = { showShellSnippets = true }) {

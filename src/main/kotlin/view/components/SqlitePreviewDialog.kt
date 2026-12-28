@@ -77,6 +77,7 @@ fun SqlitePreviewDialog(
     dbFile: File?,
     isLoading: Boolean,
     error: String?,
+    onExportSuccess: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!visible) return
@@ -91,6 +92,7 @@ fun SqlitePreviewDialog(
     var showSchema by remember(dbFile) { mutableStateOf(false) }
     var parseError by remember(dbFile) { mutableStateOf<String?>(null) }
     var csvExportMessage by remember(dbFile) { mutableStateOf<String?>(null) }
+    var csvExportFailed by remember(dbFile) { mutableStateOf(false) }
     var inspectedCell by remember(dbFile) { mutableStateOf<Pair<String, String>?>(null) }
     val horizontalScrollState = rememberScrollState()
 
@@ -261,12 +263,19 @@ fun SqlitePreviewDialog(
                                             val table = selectedTable ?: return@OutlinedButton
                                             scope.launch {
                                                 val ts = SimpleDateFormat("yyyyMMdd_HHmmss").format(Date())
-                                                val safeName = table.name.replace(Regex("[<>:\"/\\|?*]"), "_")
+                                                val safeName = table.name.replace(Regex("[<>:\"/\\\\|?*]"), "_")
                                                 val out = File(AppSettings.getExportDirectory(), "${safeName}_$ts.csv")
-                                                withContext(Dispatchers.IO) {
-                                                    SqliteReader.exportTableCsv(file, table, out, filterQuery)
+                                                val result = withContext(Dispatchers.IO) {
+                                                    runCatching { SqliteReader.exportTableCsv(file, table, out, filterQuery) }
                                                 }
-                                                csvExportMessage = strings.sqliteCsvExported(out.absolutePath)
+                                                result.onSuccess {
+                                                    csvExportFailed = false
+                                                    csvExportMessage = strings.sqliteCsvExported(out.absolutePath)
+                                                    onExportSuccess()
+                                                }.onFailure { err ->
+                                                    csvExportFailed = true
+                                                    csvExportMessage = strings.fileExportFailed(err.message.orEmpty())
+                                                }
                                             }
                                         }
                                     ) {
@@ -303,7 +312,7 @@ fun SqlitePreviewDialog(
                                 csvExportMessage?.let { msg ->
                                     Text(
                                         text = msg,
-                                        color = FluentTheme.colors.system.success,
+                                        color = if (csvExportFailed) FluentTheme.colors.system.critical else FluentTheme.colors.system.success,
                                         style = FluentTheme.typography.caption,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )

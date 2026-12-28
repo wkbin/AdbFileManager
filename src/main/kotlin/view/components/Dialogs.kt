@@ -326,6 +326,7 @@ fun AboutDialog(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateAvailable by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var alreadyLatestTip by remember { mutableStateOf<String?>(null) }
     
     val coroutineScope = rememberCoroutineScope()
     val strings by StringsManager.strings.collectAsState()
@@ -419,6 +420,7 @@ fun AboutDialog(
                     Button(
                         onClick = {
                             isCheckingUpdate = true
+                            alreadyLatestTip = null
                             coroutineScope.launch {
                                 val update = VersionChecker.checkForUpdates(forceCheck = true)
                                 isCheckingUpdate = false
@@ -426,8 +428,7 @@ fun AboutDialog(
                                     updateAvailable = update
                                     showUpdateDialog = true
                                 } else {
-                                    // 显示已是最新版本的提示
-                                    // 可以使用 SnackBar 或者其他方式提示
+                                    alreadyLatestTip = strings.appAlreadyLatest(Constants.VERSION)
                                 }
                             }
                         },
@@ -455,6 +456,15 @@ fun AboutDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.aboutCheckUpdate)
                         }
+                    }
+
+                    alreadyLatestTip?.let { tip ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = tip,
+                            style = FluentTheme.typography.caption,
+                            color = FluentTheme.colors.system.success
+                        )
                     }
                 }
 

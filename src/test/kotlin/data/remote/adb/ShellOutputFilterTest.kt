@@ -2,7 +2,9 @@ package data.remote.adb
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ShellOutputFilterTest {
 
@@ -46,5 +48,40 @@ class ShellOutputFilterTest {
         assertNull(filter.filter("/ $ "))
         assertNull(filter.filter("$ "))
         assertNull(filter.filter("# "))
+    }
+
+    @Test
+    fun `buildAdbCommandArgs injects device serial only for device-scoped commands`() {
+        assertEquals(
+            listOf("/bin/adb", "-s", "emulator-5554", "push", "a.txt", "/sdcard/"),
+            buildAdbCommandArgs("/bin/adb", "emulator-5554", listOf("push", "a.txt", "/sdcard/"))
+        )
+        assertEquals(
+            listOf("/bin/adb", "devices", "-l"),
+            buildAdbCommandArgs("/bin/adb", "emulator-5554", listOf("devices", "-l"))
+        )
+        assertEquals(
+            listOf("/bin/adb", "connect", "192.168.1.5:5555"),
+            buildAdbCommandArgs("/bin/adb", "emulator-5554", listOf("connect", "192.168.1.5:5555"))
+        )
+        assertEquals(
+            listOf("/bin/adb", "-s", "other-serial", "shell", "id"),
+            buildAdbCommandArgs("/bin/adb", "emulator-5554", listOf("-s", "other-serial", "shell", "id"))
+        )
+    }
+
+    @Test
+    fun `shouldQueryPwdAfter skips interactive stdin and exit commands`() {
+        assertTrue(shouldQueryPwdAfter("cd /sdcard/Download"))
+        assertTrue(shouldQueryPwdAfter("ls -la"))
+        assertTrue(shouldQueryPwdAfter("cat /proc/version"))
+
+        assertFalse(shouldQueryPwdAfter("exit"))
+        assertFalse(shouldQueryPwdAfter("cd /sdcard && exit"))
+        assertFalse(shouldQueryPwdAfter("su"))
+        assertFalse(shouldQueryPwdAfter("cat > /sdcard/note.txt"))
+        assertFalse(shouldQueryPwdAfter("cat"))
+        assertFalse(shouldQueryPwdAfter("tail -f /sdcard/app.log"))
+        assertFalse(shouldQueryPwdAfter("top"))
     }
 }

@@ -20,21 +20,24 @@ class AdbImpl(
     private val executablePath get() = getAdbPath()
 
     override suspend fun devices(): List<String> {
-        val result = terminal.runSafe(listOf(executablePath, "devices"))
-        val regex = """(.+)(device)""".toRegex()
-        if (result.firstOrNull()?.trim() != "List of devices attached") {
-            return emptyList()
-        }
-        return result
-            .filter(String::isNotEmpty)
-            .drop(1)
-            .mapNotNull { line -> regex.find(line) }
-            .map { matchResult -> matchResult.groupValues[1].trim() }
+        val result = terminal.runSafe(listOf(executablePath, "devices"), timeoutMs = 8_000, logOutput = false)
+        return parseAdbDevicesOutput(result)
+    }
+
+    override suspend fun pendingDevices(): List<PendingAdbDevice> {
+        val result = terminal.runSafe(listOf(executablePath, "devices"), timeoutMs = 8_000, logOutput = false)
+        return parsePendingAdbDevices(result)
     }
 
     override suspend fun wifiState(deviceId: String): AdbWifiState {
         deviceIdToAdbWifiState(deviceId)?.let { return it }
-        val result = terminal.runSafe(listOf(executablePath, "-s", deviceId, "shell", "ip", "route"))
+        val result = runCatching {
+            terminal.runSafe(
+                listOf(executablePath, "-s", deviceId, "shell", "ip", "route"),
+                timeoutMs = 4_000,
+                logOutput = false
+            )
+        }.getOrDefault(emptyList())
 
         val regex = """(\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b)$""".toRegex()
         val ipAddress = result
@@ -161,31 +164,15 @@ class AdbImpl(
         remotePath: String,
         localPath: String,
         progressCallback: AdbTransferProgress
-    ): Flow<String> = channelFlow {
-        val quotedPath = "'${remotePath.replace("'", "'\\''")}'"
-        val command = "if [ -d $quotedPath ]; then ${directorySizeCommand(remotePath)}; " +
-            "else stat -c %s -- $quotedPath; fi"
-        val quotedCommand = "'${command.replace("'", "'\\''")}'"
-        val totalSize = shellQuiet(adbDevice, "sh", "-c", quotedCommand)
-            .firstNotNullOfOrNull { it.trim().toLongOrNull() } ?: 0L
-
-        val pullDeferred = async(Dispatchers.IO) {
-            pull(adbDevice, remotePath, localPath, throwOnError = true)
-        }
-
-        val localFile = File(localPath)
-        if (totalSize > 0) {
-            while (!pullDeferred.isCompleted) {
-                delay(400)
-                val bytes = if (localFile.isDirectory) localFile.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                    else localFile.length()
-                if (bytes > 0L) progressCallback.onProgress((bytes * 100 / totalSize).toInt().coerceIn(0, 99))
+    ): Flow<String> {
+        val commandArgs = listOf(executablePath, "-s", adbDevice.deviceId, "pull", "-p", remotePath, localPath)
+        val progressRegex = Regex("""\[(\d+)%]""")
+        return terminal.connectSafe(commandArgs).onEach { line ->
+            progressRegex.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { pct ->
+                progressCallback.onProgress(pct.coerceIn(0, 100))
             }
         }
-        val result = pullDeferred.await()
-        progressCallback.onProgress(100)
-        result.forEach { send(it) }
-    }.flowOn(Dispatchers.IO)
+    }
 
     override fun logcatFlow(adbDevice: AdbDevice): Flow<String> {
         return terminal.connectSafe(listOf(executablePath, "-s", adbDevice.deviceId, "logcat", "-v", "threadtime"))
@@ -198,6 +185,25 @@ class AdbImpl(
         val (ipAddress, port) = matchResult.destructured
         return AdbWifiState(true, ipAddress, port)
     }
+}
+
+internal fun parseAdbDevicesOutput(output: List<String>): List<String> {
+    val headerIdx = output.indexOfFirst { it.trim() == "List of devices attached" }
+    if (headerIdx < 0) return emptyList()
+    val onlineRegex = Regex("""^(\S+)\s+device(?:\s|$)""")
+    return output.drop(headerIdx + 1)
+        .mapNotNull { line -> onlineRegex.find(line.trim())?.groupValues?.get(1) }
+}
+
+internal fun parsePendingAdbDevices(output: List<String>): List<PendingAdbDevice> {
+    val headerIdx = output.indexOfFirst { it.trim() == "List of devices attached" }
+    if (headerIdx < 0) return emptyList()
+    val pendingRegex = Regex("""^(\S+)\s+(unauthorized|offline|recovery|bootloader|sideload)(?:\s|$)""")
+    return output.drop(headerIdx + 1)
+        .mapNotNull { line ->
+            val match = pendingRegex.find(line.trim()) ?: return@mapNotNull null
+            PendingAdbDevice(deviceId = match.groupValues[1], state = match.groupValues[2])
+        }
 }
 
 internal fun parseAdbMdnsServices(output: List<String>): List<WirelessEndpoint> = output.mapNotNull { line ->

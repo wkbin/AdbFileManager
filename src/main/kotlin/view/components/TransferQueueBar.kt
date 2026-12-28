@@ -17,6 +17,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -257,12 +260,37 @@ private fun TransferTaskRow(
                     Text(strings.transferDevice(deviceId), style = FluentTheme.typography.caption)
                 }
                 if (task.routes.isNotEmpty()) {
+                    var routesExpanded by remember(task.id) { mutableStateOf(false) }
+                    val visibleRoutes = if (routesExpanded) task.routes.take(50) else task.routes.take(3)
                     SelectionContainer {
                         Column {
-                            task.routes.forEach { route ->
-                                Text(route.source, style = FluentTheme.typography.caption)
-                                Text("→ ${route.destination}", style = FluentTheme.typography.caption)
+                            visibleRoutes.forEach { route ->
+                                Text(
+                                    text = route.source,
+                                    style = FluentTheme.typography.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "→ ${route.destination}",
+                                    style = FluentTheme.typography.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
+                        }
+                    }
+                    if (task.routes.size > 3) {
+                        TextButton(onClick = { routesExpanded = !routesExpanded }) {
+                            Text(
+                                text = if (routesExpanded) {
+                                    strings.transferCollapseRoutes
+                                } else {
+                                    strings.transferMoreRoutes(task.routes.size - 3)
+                                },
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.accent.primary
+                            )
                         }
                     }
                 }

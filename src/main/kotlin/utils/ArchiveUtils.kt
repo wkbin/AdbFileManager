@@ -1,6 +1,8 @@
 package utils
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
 
 data class ArchiveEntryInfo(
@@ -41,7 +43,11 @@ object ArchiveUtils {
         }
         val destCanonical = destinationDirectory.canonicalFile
         val cleanName = entryName.trimStart('/', '\\')
-        val outputFile = File(destCanonical, cleanName.substringAfterLast('/')).canonicalFile
+        val leafName = cleanName.replace('\\', '/').substringAfterLast('/')
+        require(leafName.isNotEmpty() && leafName != "." && leafName != "..") {
+            "Invalid archive entry path: $entryName"
+        }
+        val outputFile = resolveUniqueExtractTarget(destCanonical, leafName)
         require(outputFile.toPath().startsWith(destCanonical.toPath())) {
             "Invalid archive entry path: $entryName"
         }
@@ -50,10 +56,29 @@ object ArchiveUtils {
                 ?: throw IllegalArgumentException("Entry not found in archive: $entryName")
             require(!entry.isDirectory) { "Cannot extract directory entry directly: $entryName" }
             outputFile.parentFile?.mkdirs()
-            zip.getInputStream(entry).use { input ->
-                outputFile.outputStream().use { output -> input.copyTo(output) }
+            val staging = Files.createTempFile(destCanonical.toPath(), ".afm-extract-", ".part").toFile()
+            try {
+                zip.getInputStream(entry).use { input ->
+                    staging.outputStream().use { output -> input.copyTo(output) }
+                }
+                Files.move(staging.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                staging.delete()
             }
         }
         return outputFile
+    }
+
+    private fun resolveUniqueExtractTarget(destCanonical: File, leafName: String): File {
+        val initial = File(destCanonical, leafName).canonicalFile
+        if (!initial.exists()) return initial
+        val dot = leafName.lastIndexOf('.')
+        val stem = if (dot > 0) leafName.substring(0, dot) else leafName
+        val ext = if (dot > 0) leafName.substring(dot) else ""
+        for (index in 2..10_000) {
+            val candidate = File(destCanonical, "$stem ($index)$ext").canonicalFile
+            if (!candidate.exists()) return candidate
+        }
+        error("Unable to allocate unique extraction filename for $leafName")
     }
 }

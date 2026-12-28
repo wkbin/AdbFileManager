@@ -3,7 +3,13 @@ package model
 enum class RebootMode(val commandArg: String?, val displayName: String) {
     NORMAL(null, "常规重启"),
     RECOVERY("recovery", "重启到 Recovery (恢复模式)"),
-    BOOTLOADER("bootloader", "重启到 Bootloader (引导模式)")
+    BOOTLOADER("bootloader", "重启到 Bootloader (引导模式)");
+
+    fun localizedName(strings: Strings): String = when (this) {
+        NORMAL -> strings.rebootNormal
+        RECOVERY -> strings.rebootRecovery
+        BOOTLOADER -> strings.rebootBootloader
+    }
 }
 
 data class BatteryInfo(
@@ -11,9 +17,9 @@ data class BatteryInfo(
     val scale: Int = 100,
     val temperature: Float = 0f, // in Celsius
     val voltage: Int = 0, // in mV
-    val health: String = "未知",
-    val status: String = "未充电",
-    val powerSource: String = "电池供电"
+    val health: String = "",
+    val status: String = "",
+    val powerSource: String = ""
 ) {
     val percentage: Int get() = if (scale > 0 && level >= 0) (level * 100) / scale else level
 }
@@ -23,9 +29,12 @@ data class StorageInfo(
     val usedBytes: Long = 0L,
     val freeBytes: Long = 0L
 ) {
-    val totalFormatted: String get() = if (totalBytes > 0) formatBytes(totalBytes) else "未知"
-    val usedFormatted: String get() = if (usedBytes > 0) formatBytes(usedBytes) else "未知"
-    val freeFormatted: String get() = if (freeBytes > 0) formatBytes(freeBytes) else "未知"
+    private val unknownLabel: String
+        get() = runCatching { StringsManager.strings.value.appManagerUnknown }.getOrDefault("Unknown")
+
+    val totalFormatted: String get() = if (totalBytes > 0) formatBytes(totalBytes) else unknownLabel
+    val usedFormatted: String get() = if (usedBytes > 0) formatBytes(usedBytes) else unknownLabel
+    val freeFormatted: String get() = if (freeBytes > 0) formatBytes(freeBytes) else unknownLabel
     val usedPercent: Float get() = if (totalBytes > 0) (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 

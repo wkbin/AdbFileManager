@@ -78,16 +78,29 @@ object SqliteReader {
             }
             val headers = if (includeRowId) listOf("rowid") + colHeaders else colHeaders
             val query = filterQuery.trim()
-            val formattedAll = allRows.mapNotNull { row ->
+            fun formatRow(row: RowRecord): List<String> {
                 val padded = (0 until maxCols).map { idx -> formatCellValue(row.values.getOrNull(idx)) }
-                val fullRow = if (includeRowId) listOf((row.rowId ?: "").toString()) + padded else padded
-                if (query.isEmpty() || fullRow.any { it.contains(query, ignoreCase = true) }) fullRow else null
+                return if (includeRowId) listOf((row.rowId ?: "").toString()) + padded else padded
             }
-            TablePageData(
-                columns = headers,
-                rows = formattedAll.drop(offset).take(limit),
-                totalRows = formattedAll.size
-            )
+            if (query.isEmpty()) {
+                val start = offset.coerceAtMost(allRows.size)
+                val end = (start.toLong() + limit.toLong()).coerceAtMost(allRows.size.toLong()).toInt()
+                TablePageData(
+                    columns = headers,
+                    rows = allRows.subList(start, end).map(::formatRow),
+                    totalRows = allRows.size
+                )
+            } else {
+                val formattedMatching = allRows.mapNotNull { row ->
+                    val fullRow = formatRow(row)
+                    if (fullRow.any { it.contains(query, ignoreCase = true) }) fullRow else null
+                }
+                TablePageData(
+                    columns = headers,
+                    rows = formattedMatching.drop(offset).take(limit),
+                    totalRows = formattedMatching.size
+                )
+            }
         }
     }
 
@@ -212,28 +225,39 @@ object SqliteReader {
         return DbContext(pageSize = pageSize, usablePageSize = usableSize, charset = charset)
     }
 
-    private fun readPage(raf: RandomAccessFile, ctx: DbContext, pageNumber: Int): ByteArray {
+    private const val MAX_CELL_PAYLOAD_BYTES = 32 * 1024 * 1024
+
+    private fun readPageOrNull(raf: RandomAccessFile, ctx: DbContext, pageNumber: Int): ByteArray? {
+        if (pageNumber <= 0) return null
+        val offset = (pageNumber.toLong() - 1L) * ctx.pageSize
+        if (offset < 0L || offset + ctx.pageSize > raf.length()) return null
         val page = ByteArray(ctx.pageSize)
-        raf.seek((pageNumber.toLong() - 1L) * ctx.pageSize)
+        raf.seek(offset)
         raf.readFully(page)
         return page
     }
 
     private fun readTableBTreeRows(raf: RandomAccessFile, ctx: DbContext, rootPage: Int): List<RowRecord> {
         val rows = mutableListOf<RowRecord>()
+        val visitedPages = HashSet<Int>()
         fun visitPage(pageNumber: Int) {
-            if (pageNumber <= 0) return
-            val page = readPage(raf, ctx, pageNumber)
+            if (pageNumber <= 0 || !visitedPages.add(pageNumber)) return
+            val page = readPageOrNull(raf, ctx, pageNumber) ?: return
             val headerOffset = if (pageNumber == 1) 100 else 0
+            if (headerOffset + 8 > page.size) return
             val pageType = page[headerOffset].toInt() and 0xFF
             val cellCount = readUShort(page, headerOffset + 3)
 
             when (pageType) {
                 0x05 -> {
+                    if (headerOffset + 12 > page.size) return
                     val pointerArrayOffset = headerOffset + 12
                     val rightMostChild = readInt(page, headerOffset + 8)
                     for (i in 0 until cellCount) {
-                        val cellOffset = readUShort(page, pointerArrayOffset + i * 2)
+                        val ptrPos = pointerArrayOffset + i * 2
+                        if (ptrPos + 2 > page.size) break
+                        val cellOffset = readUShort(page, ptrPos)
+                        if (cellOffset + 4 > page.size) continue
                         val leftChild = readInt(page, cellOffset)
                         visitPage(leftChild)
                     }
@@ -242,25 +266,34 @@ object SqliteReader {
                 0x0D -> {
                     val pointerArrayOffset = headerOffset + 8
                     for (i in 0 until cellCount) {
-                        val cellOffset = readUShort(page, pointerArrayOffset + i * 2)
+                        val ptrPos = pointerArrayOffset + i * 2
+                        if (ptrPos + 2 > page.size) break
+                        val cellOffset = readUShort(page, ptrPos)
+                        if (cellOffset >= page.size) continue
                         var pos = cellOffset
                         val (payloadSize, pLen) = readVarint(page, pos)
                         pos += pLen
                         val (rowId, rLen) = readVarint(page, pos)
                         pos += rLen
-                        val payload = readPayloadWithOverflow(raf, ctx, page, pos, payloadSize.toInt(), isTableBTree = true)
+                        val safeSize = payloadSize.coerceIn(0L, MAX_CELL_PAYLOAD_BYTES.toLong()).toInt()
+                        val payload = readPayloadWithOverflow(raf, ctx, page, pos, safeSize, isTableBTree = true)
                         rows += RowRecord(rowId = rowId, values = decodeRecord(payload, ctx.charset))
                     }
                 }
                 0x02 -> {
+                    if (headerOffset + 12 > page.size) return
                     val pointerArrayOffset = headerOffset + 12
                     val rightMostChild = readInt(page, headerOffset + 8)
                     for (i in 0 until cellCount) {
-                        val cellOffset = readUShort(page, pointerArrayOffset + i * 2)
+                        val ptrPos = pointerArrayOffset + i * 2
+                        if (ptrPos + 2 > page.size) break
+                        val cellOffset = readUShort(page, ptrPos)
+                        if (cellOffset + 4 >= page.size) continue
                         val leftChild = readInt(page, cellOffset)
                         visitPage(leftChild)
                         val (payloadSize, pLen) = readVarint(page, cellOffset + 4)
-                        val payload = readPayloadWithOverflow(raf, ctx, page, cellOffset + 4 + pLen, payloadSize.toInt(), isTableBTree = false)
+                        val safeSize = payloadSize.coerceIn(0L, MAX_CELL_PAYLOAD_BYTES.toLong()).toInt()
+                        val payload = readPayloadWithOverflow(raf, ctx, page, cellOffset + 4 + pLen, safeSize, isTableBTree = false)
                         rows += RowRecord(rowId = null, values = decodeRecord(payload, ctx.charset))
                     }
                     visitPage(rightMostChild)
@@ -268,9 +301,13 @@ object SqliteReader {
                 0x0A -> {
                     val pointerArrayOffset = headerOffset + 8
                     for (i in 0 until cellCount) {
-                        val cellOffset = readUShort(page, pointerArrayOffset + i * 2)
+                        val ptrPos = pointerArrayOffset + i * 2
+                        if (ptrPos + 2 > page.size) break
+                        val cellOffset = readUShort(page, ptrPos)
+                        if (cellOffset >= page.size) continue
                         val (payloadSize, pLen) = readVarint(page, cellOffset)
-                        val payload = readPayloadWithOverflow(raf, ctx, page, cellOffset + pLen, payloadSize.toInt(), isTableBTree = false)
+                        val safeSize = payloadSize.coerceIn(0L, MAX_CELL_PAYLOAD_BYTES.toLong()).toInt()
+                        val payload = readPayloadWithOverflow(raf, ctx, page, cellOffset + pLen, safeSize, isTableBTree = false)
                         rows += RowRecord(rowId = null, values = decodeRecord(payload, ctx.charset))
                     }
                 }
@@ -288,7 +325,9 @@ object SqliteReader {
         payloadSize: Int,
         isTableBTree: Boolean
     ): ByteArray {
+        if (payloadSize <= 0 || payloadOffset >= page.size) return ByteArray(0)
         val u = ctx.usablePageSize
+        if (u <= 35) return ByteArray(0)
         val x = if (isTableBTree) u - 35 else ((u - 12) * 64 / 255) - 23
         if (payloadSize <= x) {
             val end = minOf(payloadOffset + payloadSize, page.size)
@@ -296,15 +335,17 @@ object SqliteReader {
         }
         val m = ((u - 12) * 32 / 255) - 23
         val k = m + ((payloadSize - m) % (u - 4))
-        val localSize = if (k <= x) k else m
+        val localSize = (if (k <= x) k else m).coerceIn(0, (page.size - payloadOffset - 4).coerceAtLeast(0))
         val result = ByteArray(payloadSize)
         page.copyInto(result, destinationOffset = 0, startIndex = payloadOffset, endIndex = payloadOffset + localSize)
         var written = localSize
-        var overflowPage = readInt(page, payloadOffset + localSize)
-        while (overflowPage > 0 && written < payloadSize) {
-            val ovPage = readPage(raf, ctx, overflowPage)
+        var overflowPage = if (payloadOffset + localSize + 4 <= page.size) readInt(page, payloadOffset + localSize) else 0
+        val visitedOverflow = HashSet<Int>()
+        while (overflowPage > 0 && written < payloadSize && visitedOverflow.add(overflowPage)) {
+            val ovPage = readPageOrNull(raf, ctx, overflowPage) ?: break
             val nextPage = readInt(ovPage, 0)
-            val chunk = minOf(u - 4, payloadSize - written)
+            val chunk = minOf(u - 4, payloadSize - written, ovPage.size - 4)
+            if (chunk <= 0) break
             ovPage.copyInto(result, destinationOffset = written, startIndex = 4, endIndex = 4 + chunk)
             written += chunk
             overflowPage = nextPage

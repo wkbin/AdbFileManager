@@ -202,6 +202,8 @@ interface Strings {
     val deviceSelectMethod: String
 
     val windowMinimize: String
+    val windowMaximize: String
+    val windowRestore: String
     val windowClose: String
 
     val deviceConnectUSB: String
@@ -560,4 +562,59 @@ interface Strings {
     val folderSyncDepthLabel: String
     fun folderSyncSummaryAll(uploads: Int, downloads: Int, deletes: Int): String
     val multiDeviceSnippets: String
+
+    // Pending devices, localized wireless errors, Device Info dashboard & Local pane feedback
+    fun devicePendingUnauthorized(deviceId: String): String
+    fun devicePendingOffline(deviceId: String): String
+    val wirelessPairFieldsIncomplete: String
+    val wirelessInvalidIp: String
+    val wirelessPortNotFound: String
+    val wirelessInvalidPairPort: String
+    val wirelessInvalidPairCode: String
+    val runAsPackageRequired: String
+    val clipboardWriteUnconfirmed: String
+
+    val deviceInfoLoading: String
+    val deviceRooted: String
+    val deviceUnrooted: String
+    val deviceModelLabel: String
+    val deviceBrandLabel: String
+    val deviceOsLabel: String
+    val deviceAbiLabel: String
+    val deviceScreenSizeLabel: String
+    val deviceScreenDensityLabel: String
+    val batterySectionTitle: String
+    val batteryStatusLabel: String
+    val batteryPowerSourceLabel: String
+    val batteryTempLabel: String
+    val batteryVoltageHealthLabel: String
+    val batteryStatusCharging: String
+    val batteryStatusDischarging: String
+    val batteryStatusNotCharging: String
+    val batteryStatusFull: String
+    val batteryStatusNormal: String
+    val batterySourceBattery: String
+    val batterySourceAc: String
+    val batterySourceUsb: String
+    val batterySourceWireless: String
+    val batteryHealthGood: String
+    val batteryHealthOverheat: String
+    val batteryHealthDead: String
+    val batteryHealthOverVoltage: String
+    val batteryHealthFailure: String
+    val batteryHealthCold: String
+    val storageSectionTitle: String
+    fun storageUsedPercentText(percent: Int): String
+    val storageUsedLabel: String
+    val storageFreeLabel: String
+    val storageTotalLabel: String
+    fun rebootConfirmTitle(modeName: String): String
+    val rebootConfirmMessage: String
+    val rebootConfirmNow: String
+    fun localItemAlreadyExists(name: String): String
+    fun appAlreadyLatest(version: String): String
+    fun statusBarSummary(folders: Int, files: Int, totalSize: String): String
+    fun statusBarSelectedSummary(selectedCount: Int, selectedSize: String): String
+    fun transferMoreRoutes(count: Int): String
+    val transferCollapseRoutes: String
 }
