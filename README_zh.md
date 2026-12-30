@@ -6,7 +6,7 @@
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
 ![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.3.0-orange.svg)
+![Version](https://img.shields.io/badge/version-v3.4.0-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
 
 ## 主要功能
@@ -28,7 +28,7 @@
 
 ## 近期更新
 
-**3.3.0** 采用 Compose Fluent UI，统一弹窗尺寸与滚动行为，完善长文件名和多行输入布局，并加入实验性的 Kadb 无线后端。发布 GitHub Release 时，可通过 GitHub Actions 自动打包三个桌面平台。
+**3.4.0** 全面升级窗口与双栏桌面体验（无边框八向拖拽缩放、最大化／还原按钮、统一单行路径栏、底部双栏状态栏、方向键／回车／F2 键盘导航及 `Ctrl`/`Shift` 点击多选），大幅降低内存与 ADB 开销（`<=256px` 下采样缩略图内存 LRU 缓存、多设备并行轮询、应用管理与设备信息单次批量查询、`adb pull -p` 原生进度、Logcat 批量节流），为本地栏接入内置代码编辑器，增强图片预览（后台 Skia/WebP 解码、滚轮缩放、90° 旋转）与目录同步筛选，并新增 macOS Apple Silicon (`macos-arm64`) 原生安装包构建。
 
 ### v3.1.0 引入的变化
 

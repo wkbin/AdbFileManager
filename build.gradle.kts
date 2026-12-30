@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-val appVersion = providers.gradleProperty("app.version").orElse("3.3.0").get()
+val appVersion = providers.gradleProperty("app.version").orElse("3.4.0").get()
 
 group = "top.wkbin"
 version = appVersion
