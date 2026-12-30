@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import model.AppSettings
 import model.FileItem
@@ -215,34 +216,37 @@ internal suspend fun FileManagerViewModel.fetchThumbnailFileImpl(file: FileItem)
     val device = transferDevice() ?: return null
     if (file.isDir || file.sizeBytes > FileManagerViewModel.THUMBNAIL_MAX_BYTES) return null
     val cacheDir = ThumbnailCacheManager.defaultCacheDir()
-    val ext = file.fileName.substringAfterLast('.', "img").lowercase().ifBlank { "img" }
-    val key = "${device.deviceId}_${directoryPath}_${file.fileName}_${file.sizeBytes}_${file.modifiedEpochSeconds}"
-        .hashCode().toUInt().toString(16)
-    val cached = File(cacheDir, "$key.$ext")
+    val key = ThumbnailCacheManager.cacheKey(
+        device.deviceId,
+        directoryPath,
+        file.fileName,
+        file.sizeBytes,
+        file.modifiedEpochSeconds
+    )
+    val cached = File(cacheDir, "$key.thumb")
     if (cached.isFile && cached.length() > 0L) return cached
 
     return withContext(Dispatchers.IO) {
-        cacheDir.mkdirs()
-        val staging = Files.createTempFile(cacheDir.toPath(), "thumb-", ".$ext").toFile()
-        try {
-            val stateSnap = _state.value
-            val fullPath = if (directoryPath.isEmpty()) file.fileName else "$directoryPath/${file.fileName}"
-            adbDevicePoller.pull(fullPath, staging.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
-            if (staging.isFile && staging.length() > 0L) {
-                Files.move(
-                    staging.toPath(),
-                    cached.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-                ThumbnailCacheManager.pruneIfNeeded(cacheDir)
-                cached
-            } else null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        } finally {
-            staging.delete()
+        thumbnailPullSemaphore.withPermit {
+            if (cached.isFile && cached.length() > 0L) return@withPermit cached
+            cacheDir.mkdirs()
+            val ext = file.fileName.substringAfterLast('.', "img").lowercase().ifBlank { "img" }
+            val staging = Files.createTempFile(cacheDir.toPath(), "thumb-", ".$ext").toFile()
+            try {
+                val stateSnap = _state.value
+                val fullPath = if (directoryPath.isEmpty()) file.fileName else "$directoryPath/${file.fileName}"
+                adbDevicePoller.pull(fullPath, staging.absolutePath, stateSnap.accessMode, stateSnap.runAsPackage)
+                if (ThumbnailCacheManager.writeScaledCacheFile(staging, cached)) {
+                    ThumbnailCacheManager.pruneIfNeededThrottled(cacheDir)
+                    cached
+                } else null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } finally {
+                staging.delete()
+            }
         }
     }
 }

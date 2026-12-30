@@ -42,6 +42,7 @@ import io.github.composefluent.icons.regular.Checkmark
 import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Dismiss
 import io.github.composefluent.icons.regular.Folder
+import io.github.composefluent.icons.regular.Search
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,8 +61,12 @@ import view.fluent.FilterChip
 import view.fluent.HorizontalDivider
 import view.fluent.IconButton
 import view.fluent.OutlinedButton
+import view.fluent.OutlinedTextField
 import view.fluent.ScrollableList
+import view.fluent.TextButton
 import java.io.File
+
+private enum class SyncActionFilter { ALL, UPLOAD, DOWNLOAD, DELETE }
 
 @Composable
 fun FolderSyncDialog(
@@ -103,6 +108,22 @@ fun FolderSyncDialog(
     }
     val actionableItems = remember(diffItems) {
         diffItems.filter { it.action != FolderSyncAction.SAME }
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var actionFilter by remember { mutableStateOf(SyncActionFilter.ALL) }
+    val filteredItems = remember(actionableItems, searchQuery, actionFilter) {
+        val trimmed = searchQuery.trim()
+        actionableItems.filter { item ->
+            val matchesAction = when (actionFilter) {
+                SyncActionFilter.ALL -> true
+                SyncActionFilter.UPLOAD -> item.action == FolderSyncAction.UPLOAD
+                SyncActionFilter.DOWNLOAD -> item.action == FolderSyncAction.DOWNLOAD
+                SyncActionFilter.DELETE ->
+                    item.action == FolderSyncAction.DELETE_REMOTE || item.action == FolderSyncAction.DELETE_LOCAL
+            }
+            val matchesQuery = trimmed.isEmpty() || item.relativePath.contains(trimmed, ignoreCase = true)
+            matchesAction && matchesQuery
+        }
     }
     val checkedPaths = remember(diffItems) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -221,6 +242,73 @@ fun FolderSyncDialog(
                 }
 
                 Spacer(Modifier.height(10.dp))
+                if (actionableItems.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text(strings.folderSyncFilterPlaceholder) },
+                            leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                                        Icon(Icons.Regular.Dismiss, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val uploadTotal = actionableItems.count { it.action == FolderSyncAction.UPLOAD }
+                        val downloadTotal = actionableItems.count { it.action == FolderSyncAction.DOWNLOAD }
+                        val deleteTotal = actionableItems.count {
+                            it.action == FolderSyncAction.DELETE_REMOTE || it.action == FolderSyncAction.DELETE_LOCAL
+                        }
+                        FilterChip(
+                            selected = actionFilter == SyncActionFilter.ALL,
+                            onClick = { actionFilter = SyncActionFilter.ALL },
+                            label = { Text("${strings.folderSyncFilterAll} (${actionableItems.size})") }
+                        )
+                        if (uploadTotal > 0) {
+                            FilterChip(
+                                selected = actionFilter == SyncActionFilter.UPLOAD,
+                                onClick = { actionFilter = SyncActionFilter.UPLOAD },
+                                label = { Text("${strings.folderSyncUpload} ($uploadTotal)") }
+                            )
+                        }
+                        if (downloadTotal > 0) {
+                            FilterChip(
+                                selected = actionFilter == SyncActionFilter.DOWNLOAD,
+                                onClick = { actionFilter = SyncActionFilter.DOWNLOAD },
+                                label = { Text("${strings.folderSyncDownload} ($downloadTotal)") }
+                            )
+                        }
+                        if (deleteTotal > 0) {
+                            FilterChip(
+                                selected = actionFilter == SyncActionFilter.DELETE,
+                                onClick = { actionFilter = SyncActionFilter.DELETE },
+                                label = { Text("${strings.fileDelete} ($deleteTotal)") }
+                            )
+                        }
+                        TextButton(
+                            enabled = filteredItems.isNotEmpty(),
+                            onClick = { filteredItems.forEach { checkedPaths[it.relativePath] = true } }
+                        ) {
+                            Text(strings.folderSyncSelectAllVisible, style = FluentTheme.typography.caption)
+                        }
+                        TextButton(
+                            enabled = filteredItems.isNotEmpty(),
+                            onClick = { filteredItems.forEach { checkedPaths[it.relativePath] = false } }
+                        ) {
+                            Text(strings.folderSyncClearVisible, style = FluentTheme.typography.caption)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 HorizontalDivider()
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -246,12 +334,17 @@ fun FolderSyncDialog(
                                 Text(strings.folderSyncNoDiff, color = FluentTheme.colors.text.text.secondary)
                             }
                         }
+                        filteredItems.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(strings.searchNoMatches, color = FluentTheme.colors.text.text.secondary)
+                            }
+                        }
                         else -> {
                             ScrollableList(
                                 modifier = Modifier.fillMaxSize().padding(top = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                items(actionableItems, key = { "${it.action}:${it.relativePath}" }) { item ->
+                                items(filteredItems, key = { "${it.action}:${it.relativePath}" }) { item ->
                                     val checked = checkedPaths[item.relativePath] == true
                                     val (actionIcon, actionTint, actionLabel) = when (item.action) {
                                         FolderSyncAction.UPLOAD -> Triple(Icons.Regular.ArrowRight, FluentTheme.colors.text.accent.primary, strings.folderSyncUpload)

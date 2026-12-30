@@ -89,27 +89,17 @@ import view.components.EmptyView
 import view.components.ErrorView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import org.jetbrains.skia.Image as SkiaImage
+import utils.ArchiveUtils
 import utils.SqliteReader
 import view.components.FolderSyncDialog
 import view.components.SqlitePreviewDialog
@@ -275,6 +265,32 @@ private fun FileManagerPane(
     }
 
     val focusRequester = remember { FocusRequester() }
+    var focusedFileName by remember(viewModel.currentDirectoryPath) { mutableStateOf<String?>(null) }
+    var selectionAnchorName by remember(viewModel.currentDirectoryPath) { mutableStateOf<String?>(null) }
+
+    fun activateAndFocusPane() {
+        onActivate()
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun handleModifierClick(fileName: String, ctrlOrMeta: Boolean, shift: Boolean) {
+        activateAndFocusPane()
+        focusedFileName = fileName
+        if (shift && allFiles.isNotEmpty()) {
+            val anchor = selectionAnchorName ?: fileName.also { selectionAnchorName = it }
+            val anchorIdx = allFiles.indexOfFirst { it.fileName == anchor }.takeIf { it >= 0 } ?: 0
+            val targetIdx = allFiles.indexOfFirst { it.fileName == fileName }.takeIf { it >= 0 } ?: anchorIdx
+            val rangeNames = allFiles
+                .subList(minOf(anchorIdx, targetIdx), maxOf(anchorIdx, targetIdx) + 1)
+                .map { it.fileName }
+                .toSet()
+            viewModel.dispatch(FileManagerIntent.SelectFilesWithMode(rangeNames, toggleSingle = false))
+        } else if (ctrlOrMeta) {
+            selectionAnchorName = fileName
+            viewModel.dispatch(FileManagerIntent.SelectFilesWithMode(setOf(fileName), toggleSingle = true))
+        }
+    }
+
     LaunchedEffect(isActive) {
         if (isActive) {
             try {
@@ -290,6 +306,52 @@ private fun FileManagerPane(
             .onKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
                     when {
+                        keyEvent.key == Key.DirectionDown || keyEvent.key == Key.DirectionUp -> {
+                            if (allFiles.isEmpty()) return@onKeyEvent false
+                            val curIdx = allFiles.indexOfFirst { it.fileName == focusedFileName }
+                            val nextIdx = if (keyEvent.key == Key.DirectionDown) {
+                                if (curIdx < 0) 0 else (curIdx + 1).coerceAtMost(allFiles.lastIndex)
+                            } else {
+                                if (curIdx < 0) allFiles.lastIndex else (curIdx - 1).coerceAtLeast(0)
+                            }
+                            val nextName = allFiles[nextIdx].fileName
+                            focusedFileName = nextName
+                            if (keyEvent.isShiftPressed) {
+                                val anchor = selectionAnchorName
+                                    ?: allFiles[curIdx.coerceAtLeast(0)].fileName.also { selectionAnchorName = it }
+                                val anchorIdx = allFiles.indexOfFirst { it.fileName == anchor }.takeIf { it >= 0 } ?: nextIdx
+                                val rangeNames = allFiles
+                                    .subList(minOf(anchorIdx, nextIdx), maxOf(anchorIdx, nextIdx) + 1)
+                                    .map { it.fileName }
+                                    .toSet()
+                                viewModel.dispatch(FileManagerIntent.SelectFilesWithMode(rangeNames, toggleSingle = false))
+                            } else {
+                                selectionAnchorName = nextName
+                            }
+                            true
+                        }
+                        keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter -> {
+                            val target = focusedFileName?.let { name -> allFiles.firstOrNull { it.fileName == name } }
+                            if (target != null) {
+                                openRemoteFileItem(target, viewModel)
+                                true
+                            } else false
+                        }
+                        keyEvent.key == Key.F2 -> {
+                            val targetName = focusedFileName ?: state.selectedFiles.singleOrNull()
+                            val target = targetName?.let { name -> allFiles.firstOrNull { it.fileName == name } }
+                            if (target != null) {
+                                viewModel.dispatch(FileManagerIntent.RequestRename(target))
+                                true
+                            } else false
+                        }
+                        keyEvent.key == Key.Spacebar -> {
+                            val targetName = focusedFileName
+                            if (targetName != null && allFiles.any { it.fileName == targetName }) {
+                                viewModel.dispatch(FileManagerIntent.SelectFilesWithMode(setOf(targetName), toggleSingle = true))
+                                true
+                            } else false
+                        }
                         keyEvent.key == Key.F5 || (keyEvent.isCtrlPressed && keyEvent.key == Key.R) -> {
                             viewModel.dispatch(FileManagerIntent.LoadFiles)
                             true
@@ -310,10 +372,17 @@ private fun FileManagerPane(
                             true
                         }
                         keyEvent.key == Key.Delete -> {
-                            if (state.selectedFiles.isNotEmpty()) {
-                                viewModel.dispatch(FileManagerIntent.RequestBatchDeleteConfirmation)
-                                true
-                            } else false
+                            when {
+                                state.selectedFiles.isNotEmpty() -> {
+                                    viewModel.dispatch(FileManagerIntent.RequestBatchDeleteConfirmation)
+                                    true
+                                }
+                                focusedFileName != null && allFiles.any { it.fileName == focusedFileName } -> {
+                                    viewModel.dispatch(FileManagerIntent.RequestDeleteConfirmation(focusedFileName!!))
+                                    true
+                                }
+                                else -> false
+                            }
                         }
                         keyEvent.key == Key.Escape -> {
                             if (state.selectionMode) {
@@ -622,7 +691,19 @@ private fun FileManagerPane(
                 )
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                FileListView(viewModel, onActivate, onLocalFilesChanged, localDirectory, localDirectoryWritable)
+                FileListView(
+                    viewModel = viewModel,
+                    onActivate = ::activateAndFocusPane,
+                    focusedFileName = focusedFileName,
+                    onFocusFile = { name ->
+                        focusedFileName = name
+                        selectionAnchorName = name
+                    },
+                    onModifierClick = ::handleModifierClick,
+                    onLocalFilesChanged = onLocalFilesChanged,
+                    localDirectory = localDirectory,
+                    localDirectoryWritable = localDirectoryWritable
+                )
             }
             PaneStatusBar(
                 items = allFiles,
@@ -646,6 +727,9 @@ private fun FileManagerPane(
 private fun FileListView(
     viewModel: FileManagerViewModel,
     onActivate: () -> Unit,
+    focusedFileName: String?,
+    onFocusFile: (String) -> Unit,
+    onModifierClick: (fileName: String, ctrlOrMeta: Boolean, shift: Boolean) -> Unit,
     onLocalFilesChanged: () -> Unit,
     localDirectory: File,
     localDirectoryWritable: Boolean
@@ -698,6 +782,19 @@ private fun FileListView(
             val gridState = rememberLazyGridState()
             val preparedDragFiles by viewModel.preparedDragFiles.collectAsState()
 
+            LaunchedEffect(focusedFileName, data, state.gridViewMode) {
+                val target = focusedFileName ?: return@LaunchedEffect
+                val targetIndex = data.indexOfFirst { it.fileName == target }
+                if (targetIndex < 0) return@LaunchedEffect
+                if (state.gridViewMode) {
+                    val visible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                    if (!visible) gridState.animateScrollToItem(targetIndex)
+                } else {
+                    val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                    if (!visible) listState.animateScrollToItem(targetIndex)
+                }
+            }
+
             LaunchedEffect(state.highlightedFileName, data, state.gridViewMode) {
                 val target = state.highlightedFileName
                 if (target != null) {
@@ -738,6 +835,14 @@ private fun FileListView(
                                 isSelected = file.fileName in state.selectedFiles,
                                 fetchThumbnail = { viewModel.fetchThumbnailFile(file) },
                                 isHighlighted = file.fileName == state.highlightedFileName,
+                                isFocused = file.fileName == focusedFileName,
+                                onFocusItem = {
+                                    onActivate()
+                                    onFocusFile(file.fileName)
+                                },
+                                onModifierClick = { ctrlOrMeta, shift ->
+                                    onModifierClick(file.fileName, ctrlOrMeta, shift)
+                                },
                                 dragModifier = Modifier.adbDndSource(
                                     captureSource = { viewModel.captureRemoteFile(file) },
                                     preparedFile = { preparedDragFiles[it] }
@@ -746,18 +851,8 @@ private fun FileListView(
                                     onActivate()
                                     if (state.selectionMode) {
                                         viewModel.dispatch(FileManagerIntent.ToggleFileSelection(file.fileName))
-                                    } else if (file.isDir) {
-                                        if (file.link != null) {
-                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.link))
-                                        } else {
-                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
-                                        }
-                                    } else if (isImageFile(file.fileName)) {
-                                        viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
-                                    } else if (SqliteReader.isSqliteFile(file.fileName)) {
-                                        viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
-                                    } else if (isEditableFile(file.fileName)) {
-                                        viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
+                                    } else {
+                                        openRemoteFileItem(file, viewModel)
                                     }
                                 },
                                 onEditFile = if (!file.isDir && isEditableFile(file.fileName)) {
@@ -816,6 +911,14 @@ private fun FileListView(
                                 moveEnabled = localDirectoryWritable,
                                 isSelected = file.fileName in state.selectedFiles,
                                 isHighlighted = file.fileName == state.highlightedFileName,
+                                isFocused = file.fileName == focusedFileName,
+                                onFocusItem = {
+                                    onActivate()
+                                    onFocusFile(file.fileName)
+                                },
+                                onModifierClick = { ctrlOrMeta, shift ->
+                                    onModifierClick(file.fileName, ctrlOrMeta, shift)
+                                },
                                 onSelectionChange = {
                                     viewModel.dispatch(FileManagerIntent.ToggleFileSelection(file.fileName))
                                 },
@@ -824,21 +927,7 @@ private fun FileListView(
                                 },
                                 onFileClick = {
                                     onActivate()
-                                    if (file.isDir) {
-                                        if (file.link != null) {
-                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.link))
-                                        } else {
-                                            viewModel.dispatch(FileManagerIntent.NavigateTo(file.fileName))
-                                        }
-                                    } else {
-                                        if (isImageFile(file.fileName)) {
-                                            viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
-                                        } else if (SqliteReader.isSqliteFile(file.fileName)) {
-                                            viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
-                                        } else if (isEditableFile(file.fileName)) {
-                                            viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
-                                        }
-                                    }
+                                    openRemoteFileItem(file, viewModel)
                                 },
                                 onEditFile = {
                                     viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
@@ -917,6 +1006,22 @@ private fun FileListView(
                 }
             }
         }
+    }
+}
+
+private fun openRemoteFileItem(file: FileItem, viewModel: FileManagerViewModel) {
+    if (file.isDir) {
+        viewModel.dispatch(FileManagerIntent.NavigateTo(file.link ?: file.fileName))
+    } else if (file.fileName.substringAfterLast('.', "").lowercase() in setOf("apk", "apks", "xapk")) {
+        viewModel.dispatch(FileManagerIntent.InspectRemoteApk(file.fileName))
+    } else if (isImageFile(file.fileName)) {
+        viewModel.dispatch(FileManagerIntent.PreviewImage(file.fileName))
+    } else if (ArchiveUtils.isPreviewableArchive(file.fileName)) {
+        viewModel.dispatch(FileManagerIntent.PreviewArchive(file.fileName))
+    } else if (SqliteReader.isSqliteFile(file.fileName)) {
+        viewModel.dispatch(FileManagerIntent.PreviewSqlite(file.fileName))
+    } else if (isEditableFile(file.fileName)) {
+        viewModel.dispatch(FileManagerIntent.LoadFileContent(file.fileName))
     }
 }
 

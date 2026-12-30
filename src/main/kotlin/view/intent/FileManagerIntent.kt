@@ -70,6 +70,7 @@ sealed class FileManagerIntent {
 
     object ToggleSelectionMode : FileManagerIntent()
     data class ToggleFileSelection(val fileName: String) : FileManagerIntent()
+    data class SelectFilesWithMode(val fileNames: Set<String>, val toggleSingle: Boolean = false) : FileManagerIntent()
     object SelectAllFiles : FileManagerIntent()
     object ClearFileSelection : FileManagerIntent()
     object RequestBatchDeleteConfirmation : FileManagerIntent()

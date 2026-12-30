@@ -617,4 +617,38 @@ interface Strings {
     fun statusBarSelectedSummary(selectedCount: Int, selectedSize: String): String
     fun transferMoreRoutes(count: Int): String
     val transferCollapseRoutes: String
+
+    // Image Preview, Scrcpy i18n & Folder Sync batch filters
+    val imageZoomOut: String
+    val imageZoomIn: String
+    val imageResetView: String
+    val imageRotateRight: String
+    val imageExportDialogTitle: String
+    val imageExportToPc: String
+
+    val scrcpyDialogTitle: String
+    val scrcpyInitializing: String
+    val scrcpyUnknownError: String
+    val scrcpyKeepOpenHint: String
+    val scrcpyDownloadFailedTitle: String
+    val scrcpyErrorGuidance: String
+    val scrcpySpecifyPath: String
+    val commonRetry: String
+    fun scrcpyUnsupportedPlatform(os: String, arch: String, version: String): String
+    fun scrcpyUnsupportedArchive(name: String): String
+    fun scrcpyHttpFailed(code: Int): String
+    val scrcpyExecutableNotFound: String
+    val scrcpyChmodFailed: String
+    val scrcpyVerifyInstallFailed: String
+    fun scrcpyInvalidExecutablePath(path: String): String
+    fun scrcpyGitHubApiFailed(code: Int): String
+    fun scrcpyTarExtractFailed(output: String): String
+    val scrcpyTarReadFailed: String
+    val scrcpyUnsafeArchivePath: String
+    val appManagerLoadFailed: String
+
+    val folderSyncFilterPlaceholder: String
+    val folderSyncFilterAll: String
+    val folderSyncSelectAllVisible: String
+    val folderSyncClearVisible: String
 }

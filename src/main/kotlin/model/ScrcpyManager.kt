@@ -117,7 +117,11 @@ object ScrcpyManager {
         val architecture = normalizedArchitecture()
         val asset = selectAsset(release.assets, platform, architecture)
             ?: throw IllegalStateException(
-                "未找到适用于 ${platform.name.lowercase()} / $architecture 的 scrcpy 安装包（版本 $version）"
+                StringsManager.strings.value.scrcpyUnsupportedPlatform(
+                    platform.name.lowercase(),
+                    architecture,
+                    version
+                )
             )
 
         val executable = if (forceDownload) null else findExecutable(versionDirectory(version), platform)
@@ -139,7 +143,7 @@ object ScrcpyManager {
         val archiveSuffix = when {
             status.assetName.endsWith(".tar.gz", ignoreCase = true) -> ".tar.gz"
             status.assetName.endsWith(".zip", ignoreCase = true) -> ".zip"
-            else -> throw IllegalArgumentException("不支持的压缩格式: ${status.assetName}")
+            else -> throw IllegalArgumentException(StringsManager.strings.value.scrcpyUnsupportedArchive(status.assetName))
         }
         val archive = File.createTempFile("scrcpy-${status.version}-", archiveSuffix, root)
         val staging = File(root, ".${status.version}-${System.nanoTime()}.staging")
@@ -152,7 +156,7 @@ object ScrcpyManager {
                 .build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("下载失败，HTTP ${response.code}")
+                    throw IllegalStateException(StringsManager.strings.value.scrcpyHttpFailed(response.code))
                 }
                 val body = response.body
                 val totalBytes = body.contentLength().takeIf { it > 0 } ?: status.downloadSizeBytes
@@ -179,9 +183,9 @@ object ScrcpyManager {
             staging.mkdirs()
             extractArchive(archive, staging)
             val executable = findExecutable(staging, currentPlatform())
-                ?: throw IllegalStateException("解压完成但未找到 scrcpy 可执行文件")
+                ?: throw IllegalStateException(StringsManager.strings.value.scrcpyExecutableNotFound)
             if (currentPlatform() != Platform.WINDOWS && !executable.setExecutable(true)) {
-                throw IllegalStateException("无法设置 scrcpy 可执行权限")
+                throw IllegalStateException(StringsManager.strings.value.scrcpyChmodFailed)
             }
 
             val destination = versionDirectory(status.version)
@@ -192,7 +196,7 @@ object ScrcpyManager {
                 Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
             findExecutable(destination, currentPlatform())?.absolutePath
-                ?: throw IllegalStateException("scrcpy 安装目录校验失败")
+                ?: throw IllegalStateException(StringsManager.strings.value.scrcpyVerifyInstallFailed)
         } finally {
             archive.delete()
             if (staging.exists()) deleteRecursively(staging)
@@ -226,7 +230,7 @@ object ScrcpyManager {
 
     fun launch(executablePath: String, deviceId: String): Process {
         val executable = File(executablePath)
-        require(executable.isFile) { "scrcpy 路径无效: $executablePath" }
+        require(executable.isFile) { StringsManager.strings.value.scrcpyInvalidExecutablePath(executablePath) }
         val args = buildList {
             add(executable.absolutePath)
             add("--serial")
@@ -257,13 +261,14 @@ object ScrcpyManager {
             .build()
         return httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("GitHub API 请求失败，HTTP ${response.code}")
+                throw IllegalStateException(StringsManager.strings.value.scrcpyGitHubApiFailed(response.code))
             }
             parseRelease(response.body.string())
         }
     }
 
     private fun extractArchive(archive: File, destination: File) {
+        val strings = StringsManager.strings.value
         when {
             archive.name.endsWith(".zip", ignoreCase = true) ->
                 ZipUtils.unzip(archive.absolutePath, destination.absolutePath)
@@ -273,23 +278,24 @@ object ScrcpyManager {
                     "tar", "xzf", archive.absolutePath, "-C", destination.absolutePath
                 ).redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().use { it.readText() }
-                if (process.waitFor() != 0) throw IllegalStateException("tar 解压失败: $output")
+                if (process.waitFor() != 0) throw IllegalStateException(strings.scrcpyTarExtractFailed(output))
             }
-            else -> throw IllegalArgumentException("不支持的压缩格式: ${archive.name}")
+            else -> throw IllegalArgumentException(strings.scrcpyUnsupportedArchive(archive.name))
         }
     }
 
     private fun validateTarEntries(archive: File) {
+        val strings = StringsManager.strings.value
         val process = ProcessBuilder("tar", "tzf", archive.absolutePath)
             .redirectErrorStream(true)
             .start()
         val entries = process.inputStream.bufferedReader().use { it.readLines() }
-        if (process.waitFor() != 0) throw IllegalStateException("无法读取 tar 压缩包")
+        if (process.waitFor() != 0) throw IllegalStateException(strings.scrcpyTarReadFailed)
         if (entries.any { entry ->
                 val normalized = entry.replace('\\', '/')
                 normalized.startsWith('/') || normalized.split('/').any { it == ".." }
             }) {
-            throw SecurityException("scrcpy 压缩包包含不安全路径")
+            throw SecurityException(strings.scrcpyUnsafeArchivePath)
         }
     }
 

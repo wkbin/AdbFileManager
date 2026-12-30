@@ -143,11 +143,16 @@ class Terminal(
 
 
     private fun logCommandOutput(command: String, output: List<String>) {
+        val summary = if (output.size <= MAX_LOGGED_OUTPUT_LINES) {
+            output.toString()
+        } else {
+            "${output.take(MAX_LOGGED_OUTPUT_LINES)} ... (${output.size} lines total)"
+        }
         println(
             """
                 -- ADB OUTPUT --
                 EXECUTE: $command
-                OUTPUT: $output
+                OUTPUT: $summary
                 -- END --
             """.trimIndent()
         )
@@ -163,5 +168,6 @@ class Terminal(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 30000L
+        private const val MAX_LOGGED_OUTPUT_LINES = 8
     }
 }

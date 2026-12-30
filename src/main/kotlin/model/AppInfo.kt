@@ -47,5 +47,6 @@ data class ApkPreviewInfo(
     val permissions: List<String>,
     val iconData: ByteArray? = null,
     val splitEntries: List<String> = emptyList(),
-    val installedPermissions: List<String>? = null
+    val installedPermissions: List<String>? = null,
+    val temporaryDirectoryToClean: File? = null
 )

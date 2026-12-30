@@ -57,9 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
@@ -70,9 +73,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import model.FileItem
 import model.StringsManager
-import org.jetbrains.skia.Image as SkiaImage
 import utils.ArchiveUtils
 import utils.SqliteReader
+import utils.ThumbnailCacheManager
 import java.io.File
 
 /**
@@ -225,6 +228,9 @@ fun FileListItem(
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     isHighlighted: Boolean = false,
+    isFocused: Boolean = false,
+    onFocusItem: (() -> Unit)? = null,
+    onModifierClick: ((ctrlOrMeta: Boolean, shift: Boolean) -> Unit)? = null,
     onSelectionChange: () -> Unit = {},
     compact: Boolean = false,
     allowEdit: Boolean = true,
@@ -243,19 +249,22 @@ fun FileListItem(
     // 状态
     var isHovered by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var lastPressModifiers by remember { mutableStateOf(PointerKeyboardModifiers(0)) }
 
     val strings by StringsManager.strings.collectAsState()
 
     val backgroundColor = when {
         isSelected -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.12f)
         isHighlighted -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.08f)
-        isHovered -> FluentTheme.colors.subtleFill.secondary
+        isFocused || isHovered -> FluentTheme.colors.subtleFill.secondary
         else -> FluentTheme.colors.background.solid.tertiary
     }
 
-    val border = if (isHighlighted && !isSelected) {
-        androidx.compose.foundation.BorderStroke(1.dp, FluentTheme.colors.text.accent.primary)
-    } else null
+    val border = when {
+        isHighlighted && !isSelected -> BorderStroke(1.dp, FluentTheme.colors.text.accent.primary)
+        isFocused -> BorderStroke(1.dp, FluentTheme.colors.text.accent.primary.copy(alpha = 0.65f))
+        else -> null
+    }
 
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -286,6 +295,7 @@ fun FileListItem(
                             PointerEventType.Enter -> isHovered = true
                             PointerEventType.Exit -> isHovered = false
                             PointerEventType.Press -> {
+                                lastPressModifiers = event.keyboardModifiers
                                 if (!selectionMode && allowAdministrativeActions && event.buttons.isSecondaryPressed) {
                                     event.changes.forEach { it.consume() }
                                     showMoreMenu = true
@@ -299,7 +309,16 @@ fun FileListItem(
                 interactionSource = interactionSource,
                 indication = null
             ) {
-                if (selectionMode) onSelectionChange() else onFileClick()
+                onFocusItem?.invoke()
+                val ctrlOrMeta = lastPressModifiers.isCtrlPressed || lastPressModifiers.isMetaPressed
+                val shift = lastPressModifiers.isShiftPressed
+                if (onModifierClick != null && (ctrlOrMeta || shift)) {
+                    onModifierClick(ctrlOrMeta, shift)
+                } else if (selectionMode) {
+                    onSelectionChange()
+                } else {
+                    onFileClick()
+                }
             },
         border = border,
         colors = CardDefaults.cardColors(
@@ -607,6 +626,9 @@ fun FileGridTile(
     fetchThumbnail: suspend () -> File?,
     onClick: () -> Unit,
     isHighlighted: Boolean = false,
+    isFocused: Boolean = false,
+    onFocusItem: (() -> Unit)? = null,
+    onModifierClick: ((ctrlOrMeta: Boolean, shift: Boolean) -> Unit)? = null,
     dragModifier: Modifier = Modifier,
     onEditFile: (() -> Unit)? = null,
     onInstallApk: () -> Unit = {},
@@ -630,6 +652,7 @@ fun FileGridTile(
 ) {
     var showContextMenu by remember { mutableStateOf(false) }
     var isHovered by remember { mutableStateOf(false) }
+    var lastPressModifiers by remember { mutableStateOf(PointerKeyboardModifiers(0)) }
     val isImage = !file.isDir && isImageFile(file.fileName)
     val thumbnailBitmap by produceState<ImageBitmap?>(
         initialValue = null,
@@ -640,9 +663,8 @@ fun FileGridTile(
         value = if (isImage) {
             val resolved = fetchThumbnail()
             if (resolved != null && resolved.isFile) {
-                withContext(Dispatchers.IO) {
-                    runCatching { SkiaImage.makeFromEncoded(resolved.readBytes()).toComposeImageBitmap() }.getOrNull()
-                }
+                ThumbnailCacheManager.peekMemoryBitmap(resolved)
+                    ?: withContext(Dispatchers.IO) { ThumbnailCacheManager.loadThumbnailBitmap(resolved) }
             } else null
         } else null
     }
@@ -650,11 +672,12 @@ fun FileGridTile(
     val backgroundColor = when {
         isSelected -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.12f)
         isHighlighted -> FluentTheme.colors.fillAccent.default.copy(alpha = 0.08f)
-        isHovered -> FluentTheme.colors.subtleFill.secondary
+        isFocused || isHovered -> FluentTheme.colors.subtleFill.secondary
         else -> FluentTheme.colors.background.solid.tertiary
     }
     val tileBorder = when {
         isSelected || isHighlighted -> BorderStroke(1.5.dp, FluentTheme.colors.text.accent.primary)
+        isFocused -> BorderStroke(1.25.dp, FluentTheme.colors.text.accent.primary.copy(alpha = 0.75f))
         isHovered -> BorderStroke(1.dp, FluentTheme.colors.text.accent.primary.copy(alpha = 0.5f))
         else -> null
     }
@@ -671,6 +694,7 @@ fun FileGridTile(
                                 PointerEventType.Enter -> isHovered = true
                                 PointerEventType.Exit -> isHovered = false
                                 PointerEventType.Press -> {
+                                    lastPressModifiers = event.keyboardModifiers
                                     if (!selectionMode && allowAdministrativeActions && event.buttons.isSecondaryPressed) {
                                         event.changes.forEach { it.consume() }
                                         showContextMenu = true
@@ -681,7 +705,16 @@ fun FileGridTile(
                     }
                 }
                 .then(dragModifier)
-                .clickable(onClick = onClick),
+                .clickable {
+                    onFocusItem?.invoke()
+                    val ctrlOrMeta = lastPressModifiers.isCtrlPressed || lastPressModifiers.isMetaPressed
+                    val shift = lastPressModifiers.isShiftPressed
+                    if (onModifierClick != null && (ctrlOrMeta || shift)) {
+                        onModifierClick(ctrlOrMeta, shift)
+                    } else {
+                        onClick()
+                    }
+                },
             border = tileBorder,
             colors = CardDefaults.cardColors(containerColor = backgroundColor),
             shape = FluentTheme.shapes.control

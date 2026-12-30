@@ -273,6 +273,16 @@ class AdbFileOperationsTest {
     }
 
     @Test
+    fun `requireValidPackageName accepts valid packages and rejects shell metacharacters or flags`() {
+        assertEquals("com.example.app_1", AdbFileOperations.requireValidPackageName(" com.example.app_1 "))
+        assertEquals("com.vendor.theme-overlay", AdbFileOperations.requireValidPackageName("com.vendor.theme-overlay"))
+        assertFailsWith<IllegalArgumentException> { AdbFileOperations.requireValidPackageName("") }
+        assertFailsWith<IllegalArgumentException> { AdbFileOperations.requireValidPackageName("-k") }
+        assertFailsWith<IllegalArgumentException> { AdbFileOperations.requireValidPackageName("single") }
+        assertFailsWith<IllegalArgumentException> { AdbFileOperations.requireValidPackageName("com.foo; rm -rf /") }
+    }
+
+    @Test
     fun `rebootDevice invokes reboot with specified mode`() = runBlocking {
         val adb = RecordingAdb()
         val operations = AdbFileOperations(

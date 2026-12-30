@@ -37,10 +37,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -50,6 +52,8 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
@@ -58,7 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import model.StringsManager
+import kotlin.math.roundToInt
 
 @Composable
 fun CodeEditorDialog(
@@ -91,15 +100,19 @@ fun CodeEditorDialog(
     var confirmDiscard by remember(fileName) { mutableStateOf(false) }
 
     val strings by StringsManager.strings.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     val verticalScroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
     val lineHeight = 20.sp
+    val lineHeightPx = with(LocalDensity.current) { lineHeight.toPx() }
     val lineCount = remember(value.text) { value.text.count { it == '\n' } + 1 }
     val hasChanges = !readOnly && value.text != initialContent
-    val caret = value.selection.end.coerceIn(0, value.text.length)
-    val caretLine = value.text.substring(0, caret).count { it == '\n' } + 1
-    val lastNewline = if (caret == 0) -1 else value.text.lastIndexOf('\n', startIndex = caret - 1)
-    val caretColumn = caret - lastNewline
+    val (caretLine, caretColumn) = remember(value.text, value.selection.end) {
+        val caret = value.selection.end.coerceIn(0, value.text.length)
+        val line = value.text.substring(0, caret).count { it == '\n' } + 1
+        val lastNewline = if (caret == 0) -1 else value.text.lastIndexOf('\n', startIndex = caret - 1)
+        line to (caret - lastNewline)
+    }
     val colors = EditorSyntaxColors(
         plain = FluentTheme.colors.text.text.primary,
         comment = FluentTheme.colors.text.text.secondary,
@@ -109,8 +122,40 @@ fun CodeEditorDialog(
         property = FluentTheme.colors.system.critical,
         tag = FluentTheme.colors.text.accent.primary
     )
-    val cachedHighlighted = remember(value.text, fileName, colors) {
-        highlightedText(value.text, fileName, colors)
+    val syncHighlighted = remember(value.text, fileName, colors) {
+        if (value.text.length <= SYNC_HIGHLIGHT_LIMIT) {
+            highlightedText(value.text, fileName, colors)
+        } else null
+    }
+    var asyncHighlighted by remember(fileName) { mutableStateOf<AnnotatedString?>(null) }
+    LaunchedEffect(value.text, fileName, colors) {
+        if (value.text.length > SYNC_HIGHLIGHT_LIMIT) {
+            val snapshot = value.text
+            delay(120)
+            val computed = withContext(Dispatchers.Default) {
+                highlightedText(snapshot, fileName, colors)
+            }
+            asyncHighlighted = computed
+        } else {
+            asyncHighlighted = null
+        }
+    }
+    val cachedHighlighted = when {
+        syncHighlighted != null -> syncHighlighted
+        asyncHighlighted?.text == value.text -> asyncHighlighted!!
+        else -> remember(value.text) { AnnotatedString(value.text) }
+    }
+
+    fun scrollToOffset(charOffset: Int) {
+        val clamped = charOffset.coerceIn(0, value.text.length)
+        val zeroBasedLine = value.text.substring(0, clamped).count { it == '\n' }
+        val viewport = verticalScroll.viewportSize.takeIf { it > 0 } ?: 400
+        val targetPx = ((zeroBasedLine * lineHeightPx) - viewport / 3f)
+            .roundToInt()
+            .coerceIn(0, verticalScroll.maxValue)
+        coroutineScope.launch {
+            verticalScroll.animateScrollTo(targetPx)
+        }
     }
 
     fun commit(next: TextFieldValue) {
@@ -130,6 +175,7 @@ fun CodeEditorDialog(
     fun goToLine(lineNumber: Int) {
         if (lineNumber <= 1) {
             value = value.copy(selection = androidx.compose.ui.text.TextRange(0))
+            scrollToOffset(0)
             return
         }
         var currentLine = 1
@@ -138,7 +184,9 @@ fun CodeEditorDialog(
             if (value.text[idx] == '\n') currentLine++
             idx++
         }
-        value = value.copy(selection = androidx.compose.ui.text.TextRange(idx.coerceIn(0, value.text.length)))
+        val targetOffset = idx.coerceIn(0, value.text.length)
+        value = value.copy(selection = androidx.compose.ui.text.TextRange(targetOffset))
+        scrollToOffset(targetOffset)
     }
 
     fun formatContent(compact: Boolean = false) {
@@ -170,7 +218,10 @@ fun CodeEditorDialog(
         var found = value.text.indexOf(findText, start, ignoreCase = true)
         if (found < 0 && start > 0) found = value.text.indexOf(findText, 0, ignoreCase = true)
         matchIndex = found
-        if (found >= 0) value = value.copy(selection = androidx.compose.ui.text.TextRange(found, found + findText.length))
+        if (found >= 0) {
+            value = value.copy(selection = androidx.compose.ui.text.TextRange(found, found + findText.length))
+            scrollToOffset(found)
+        }
     }
 
     fun replaceCurrent() {
@@ -241,7 +292,25 @@ fun CodeEditorDialog(
                             onValueChange = { if (it.all(Char::isDigit)) goToLineText = it },
                             label = { Text(strings.editorLineNumberLabel) },
                             singleLine = true,
-                            modifier = Modifier.width(180.dp)
+                            modifier = Modifier
+                                .width(180.dp)
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter -> {
+                                            goToLineText.toIntOrNull()?.let {
+                                                goToLine(it)
+                                                showGoToLine = false
+                                            }
+                                            true
+                                        }
+                                        Key.Escape -> {
+                                            showGoToLine = false
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
                         )
                         Button(
                             enabled = goToLineText.toIntOrNull() != null,
@@ -459,13 +528,55 @@ private fun FindReplaceBar(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(findText, onFindTextChange, label = { Text(strings.editorFind) }, singleLine = true, modifier = Modifier.width(240.dp))
+            OutlinedTextField(
+                value = findText,
+                onValueChange = onFindTextChange,
+                label = { Text(strings.editorFind) },
+                singleLine = true,
+                modifier = Modifier
+                    .width(240.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.Enter, Key.NumPadEnter -> {
+                                if (findText.isNotEmpty()) onFindNext()
+                                true
+                            }
+                            Key.Escape -> {
+                                onClose()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+            )
             IconButton(onClick = onFindNext, enabled = findText.isNotEmpty()) { Icon(Icons.Regular.Search, strings.editorFindNext) }
             IconButton(onClick = onToggleReplace) { Icon(Icons.Regular.TextGrammarWand, strings.editorReplace) }
         }
         if (showReplace) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(replaceText, onReplaceTextChange, label = { Text(strings.editorReplaceWith) }, singleLine = true, modifier = Modifier.width(240.dp))
+                OutlinedTextField(
+                    value = replaceText,
+                    onValueChange = onReplaceTextChange,
+                    label = { Text(strings.editorReplaceWith) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .width(240.dp)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Enter, Key.NumPadEnter -> {
+                                    if (findText.isNotEmpty()) onReplace()
+                                    true
+                                }
+                                Key.Escape -> {
+                                    onClose()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                )
                 TextButton(onClick = onReplace, enabled = findText.isNotEmpty()) { Text(strings.editorReplace) }
                 TextButton(onClick = onReplaceAll, enabled = findText.isNotEmpty()) { Text(strings.editorReplaceAll) }
             }
@@ -477,3 +588,4 @@ private fun FindReplaceBar(
 
 private val ENCODINGS = listOf("UTF-8", "GBK", "GB18030", "GB2312", "UTF-16", "UTF-32", "ISO-8859-1", "BIG5", "Shift-JIS", "EUC-JP", "EUC-KR")
 private const val HISTORY_LIMIT = 100
+private const val SYNC_HIGHLIGHT_LIMIT = 32_000

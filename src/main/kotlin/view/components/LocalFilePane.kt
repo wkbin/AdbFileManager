@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +41,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -137,6 +140,10 @@ fun LocalFilePane(
     var sortType by remember { mutableStateOf(AppSettings.defaultSortType) }
     var selectionMode by remember { mutableStateOf(false) }
     var selected by remember(directory) { mutableStateOf(emptySet<String>()) }
+    var focusedPath by remember(directory) { mutableStateOf<String?>(null) }
+    var selectionAnchorPath by remember(directory) { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showCreateFileDialog by remember { mutableStateOf(false) }
     var localGridMode by remember { mutableStateOf(AppSettings.localGridViewMode) }
@@ -234,6 +241,79 @@ fun LocalFilePane(
         isLikelyWritableLocalDirectory(directory)
     }
 
+    fun activateAndFocusPane() {
+        onActivate()
+        runCatching { paneFocusRequester.requestFocus() }
+    }
+
+    fun handleLocalModifierClick(path: String, ctrlOrMeta: Boolean, shift: Boolean) {
+        activateAndFocusPane()
+        focusedPath = path
+        if (shift && localEntries.isNotEmpty()) {
+            val anchor = selectionAnchorPath ?: path.also { selectionAnchorPath = it }
+            val anchorIdx = localEntries.indexOfFirst { it.file.absolutePath == anchor }.takeIf { it >= 0 } ?: 0
+            val targetIdx = localEntries.indexOfFirst { it.file.absolutePath == path }.takeIf { it >= 0 } ?: anchorIdx
+            val rangeSet = localEntries
+                .subList(minOf(anchorIdx, targetIdx), maxOf(anchorIdx, targetIdx) + 1)
+                .map { it.file.absolutePath }
+                .toSet()
+            selected = selected + rangeSet
+            selectionMode = selected.isNotEmpty()
+        } else if (ctrlOrMeta) {
+            selectionAnchorPath = path
+            selected = if (path in selected) selected - path else selected + path
+            selectionMode = selected.isNotEmpty()
+        }
+    }
+
+    fun openArchive(file: File) {
+        coroutineScope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                runCatching { ArchiveUtils.listZipEntries(file) }
+            }
+            entries.onSuccess {
+                previewArchiveFile = file
+                previewArchiveEntries = it
+            }.onFailure { err ->
+                showToast("${strings.archiveReadFailed}: ${err.message.orEmpty()}", isError = true)
+            }
+        }
+    }
+
+    fun openHex(file: File) {
+        previewHexFile = file
+        previewHexPayload = null
+        previewHexError = null
+        coroutineScope.launch(Dispatchers.IO) {
+            runCatching {
+                val maxBytes = 64 * 1024
+                val buf = ByteArray(maxBytes + 1)
+                var total = 0
+                file.inputStream().use { input ->
+                    while (total < buf.size) {
+                        val read = input.read(buf, total, buf.size - total)
+                        if (read <= 0) break
+                        total += read
+                    }
+                }
+                val truncated = total > maxBytes
+                HexPreviewPayload(buf.copyOf(minOf(total, maxBytes)), truncated)
+            }.onSuccess { payload ->
+                withContext(Dispatchers.Main) { previewHexPayload = payload }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) { previewHexError = err.message ?: strings.actionFailed }
+            }
+        }
+    }
+
+    fun requestEditLocalFile(file: File) {
+        if (file.length() > LOCAL_LARGE_EDITOR_THRESHOLD_BYTES) {
+            pendingLargeEditorFile = file
+        } else {
+            openLocalTextEditor(file)
+        }
+    }
+
     fun navigate(target: File, showInvalidFeedback: Boolean = false) {
         if (!target.isDirectory) {
             if (showInvalidFeedback) {
@@ -247,6 +327,40 @@ fun LocalFilePane(
         selected = emptySet()
         onPathChanged(directory)
         onActivate()
+    }
+
+    fun openLocalFile(file: File) {
+        onActivate()
+        when {
+            file.isDirectory -> navigate(file)
+            ApkInspector.isApkPackageFile(file) -> onInstallLocalApk(file)
+            isImageFile(file.name) -> previewImageFile = file
+            ArchiveUtils.isPreviewableArchive(file.name) -> openArchive(file)
+            SqliteReader.isSqliteFile(file.name) -> previewSqliteFile = file
+            isEditableFile(file.name) -> requestEditLocalFile(file)
+            Desktop.isDesktopSupported() -> {
+                coroutineScope.launch(Dispatchers.IO) {
+                    runCatching { Desktop.getDesktop().open(file) }.onFailure { err ->
+                        withContext(Dispatchers.Main) {
+                            showToast(err.message ?: strings.actionFailed, isError = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(focusedPath, localEntries, localGridMode) {
+        val target = focusedPath ?: return@LaunchedEffect
+        val targetIdx = localEntries.indexOfFirst { it.file.absolutePath == target }
+        if (targetIdx < 0) return@LaunchedEffect
+        if (localGridMode) {
+            val visible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+            if (!visible) gridState.animateScrollToItem(targetIdx)
+        } else {
+            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+            if (!visible) listState.animateScrollToItem(targetIdx)
+        }
     }
 
     LaunchedEffect(Unit) { onPathChanged(directory) }
@@ -269,6 +383,54 @@ fun LocalFilePane(
             .onKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
+                    keyEvent.key == Key.DirectionDown || keyEvent.key == Key.DirectionUp -> {
+                        if (localEntries.isEmpty()) return@onKeyEvent false
+                        val curIdx = localEntries.indexOfFirst { it.file.absolutePath == focusedPath }
+                        val nextIdx = if (keyEvent.key == Key.DirectionDown) {
+                            if (curIdx < 0) 0 else (curIdx + 1).coerceAtMost(localEntries.lastIndex)
+                        } else {
+                            if (curIdx < 0) localEntries.lastIndex else (curIdx - 1).coerceAtLeast(0)
+                        }
+                        val nextPath = localEntries[nextIdx].file.absolutePath
+                        focusedPath = nextPath
+                        if (keyEvent.isShiftPressed) {
+                            val anchor = selectionAnchorPath
+                                ?: localEntries[curIdx.coerceAtLeast(0)].file.absolutePath.also { selectionAnchorPath = it }
+                            val anchorIdx = localEntries.indexOfFirst { it.file.absolutePath == anchor }.takeIf { it >= 0 } ?: nextIdx
+                            val rangeSet = localEntries
+                                .subList(minOf(anchorIdx, nextIdx), maxOf(anchorIdx, nextIdx) + 1)
+                                .map { it.file.absolutePath }
+                                .toSet()
+                            selected = selected + rangeSet
+                            selectionMode = selected.isNotEmpty()
+                        } else {
+                            selectionAnchorPath = nextPath
+                        }
+                        true
+                    }
+                    keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter -> {
+                        val target = focusedPath?.let(itemsByPath::get)
+                        if (target != null) {
+                            openLocalFile(target)
+                            true
+                        } else false
+                    }
+                    keyEvent.key == Key.F2 -> {
+                        val targetPath = focusedPath ?: selected.singleOrNull()
+                        val target = targetPath?.let(itemsByPath::get)
+                        if (target != null && directoryWritable) {
+                            pendingRenameFile = target
+                            true
+                        } else false
+                    }
+                    keyEvent.key == Key.Spacebar -> {
+                        val targetPath = focusedPath
+                        if (targetPath != null && itemsByPath.containsKey(targetPath)) {
+                            selected = if (targetPath in selected) selected - targetPath else selected + targetPath
+                            selectionMode = selected.isNotEmpty()
+                            true
+                        } else false
+                    }
                     keyEvent.key == Key.F5 || (keyEvent.isCtrlPressed && keyEvent.key == Key.R) -> {
                         refreshToken++
                         true
@@ -291,9 +453,18 @@ fun LocalFilePane(
                         directory.parentFile?.let(::navigate)
                         true
                     }
-                    keyEvent.key == Key.Delete && selectionMode && selected.isNotEmpty() -> {
-                        pendingDeleteFiles = selected.mapNotNull(itemsByPath::get)
-                        true
+                    keyEvent.key == Key.Delete && directoryWritable -> {
+                        when {
+                            selected.isNotEmpty() -> {
+                                pendingDeleteFiles = selected.mapNotNull(itemsByPath::get)
+                                true
+                            }
+                            focusedPath != null && itemsByPath.containsKey(focusedPath) -> {
+                                pendingDeleteFiles = listOfNotNull(itemsByPath[focusedPath])
+                                true
+                            }
+                            else -> false
+                        }
                     }
                     keyEvent.key == Key.Escape -> {
                         when {
@@ -643,7 +814,27 @@ fun LocalFilePane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .focusRequester(searchFocusRequester),
+                        .focusRequester(searchFocusRequester)
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.key) {
+                                Key.Escape -> {
+                                    showSearchBar = false
+                                    searchQuery = ""
+                                    activateAndFocusPane()
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    if (localEntries.isNotEmpty()) {
+                                        focusedPath = localEntries.first().file.absolutePath
+                                        selectionAnchorPath = focusedPath
+                                        activateAndFocusPane()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
                     singleLine = true,
                     placeholder = { Text(strings.localSearchPlaceholder) },
                     leadingIcon = { Icon(Icons.Regular.Search, contentDescription = null) },
@@ -670,77 +861,9 @@ fun LocalFilePane(
                     }
                 }
                 else -> {
-                    fun openArchive(file: File) {
-                        coroutineScope.launch {
-                            val entries = withContext(Dispatchers.IO) {
-                                runCatching { ArchiveUtils.listZipEntries(file) }
-                            }
-                            entries.onSuccess {
-                                previewArchiveFile = file
-                                previewArchiveEntries = it
-                            }.onFailure { err ->
-                                showToast("${strings.archiveReadFailed}: ${err.message.orEmpty()}", isError = true)
-                            }
-                        }
-                    }
-
-                    fun openHex(file: File) {
-                        previewHexFile = file
-                        previewHexPayload = null
-                        previewHexError = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            runCatching {
-                                val maxBytes = 64 * 1024
-                                val buf = ByteArray(maxBytes + 1)
-                                var total = 0
-                                file.inputStream().use { input ->
-                                    while (total < buf.size) {
-                                        val read = input.read(buf, total, buf.size - total)
-                                        if (read <= 0) break
-                                        total += read
-                                    }
-                                }
-                                val truncated = total > maxBytes
-                                HexPreviewPayload(buf.copyOf(minOf(total, maxBytes)), truncated)
-                            }.onSuccess { payload ->
-                                withContext(Dispatchers.Main) { previewHexPayload = payload }
-                            }.onFailure { err ->
-                                withContext(Dispatchers.Main) { previewHexError = err.message ?: strings.actionFailed }
-                            }
-                        }
-                    }
-
-                    fun requestEditLocalFile(file: File) {
-                        if (file.length() > LOCAL_LARGE_EDITOR_THRESHOLD_BYTES) {
-                            pendingLargeEditorFile = file
-                        } else {
-                            openLocalTextEditor(file)
-                        }
-                    }
-
-                    fun openLocalFile(file: File) {
-                        onActivate()
-                        when {
-                            file.isDirectory -> navigate(file)
-                            ApkInspector.isApkPackageFile(file) -> onInstallLocalApk(file)
-                            isImageFile(file.name) -> previewImageFile = file
-                            ArchiveUtils.isPreviewableArchive(file.name) -> openArchive(file)
-                            SqliteReader.isSqliteFile(file.name) -> previewSqliteFile = file
-                            isEditableFile(file.name) -> requestEditLocalFile(file)
-                            Desktop.isDesktopSupported() -> {
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    runCatching { Desktop.getDesktop().open(file) }.onFailure { err ->
-                                        withContext(Dispatchers.Main) {
-                                            showToast(err.message ?: strings.actionFailed, isError = true)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     if (localGridMode) {
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = 116.dp),
                             modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -755,6 +878,15 @@ fun LocalFilePane(
                                     directoryKey = directory.absolutePath,
                                     selectionMode = selectionMode,
                                     isSelected = file.absolutePath in selected,
+                                    isFocused = file.absolutePath == focusedPath,
+                                    onFocusItem = {
+                                        activateAndFocusPane()
+                                        focusedPath = file.absolutePath
+                                        selectionAnchorPath = file.absolutePath
+                                    },
+                                    onModifierClick = { ctrlOrMeta, shift ->
+                                        handleLocalModifierClick(file.absolutePath, ctrlOrMeta, shift)
+                                    },
                                     fetchThumbnail = { file.takeIf { it.isFile && isImageFile(it.name) && it.length() <= 16L * 1024L * 1024L } },
                                     dragModifier = Modifier.localFileDndSource(file),
                                     allowAdministrativeActions = true,
@@ -792,6 +924,7 @@ fun LocalFilePane(
                         }
                     } else {
                         ScrollableList(
+                            state = listState,
                             modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
@@ -814,6 +947,15 @@ fun LocalFilePane(
                                     copyIcon = Icons.Regular.ArrowRight,
                                     selectionMode = selectionMode,
                                     isSelected = file.absolutePath in selected,
+                                    isFocused = file.absolutePath == focusedPath,
+                                    onFocusItem = {
+                                        activateAndFocusPane()
+                                        focusedPath = file.absolutePath
+                                        selectionAnchorPath = file.absolutePath
+                                    },
+                                    onModifierClick = { ctrlOrMeta, shift ->
+                                        handleLocalModifierClick(file.absolutePath, ctrlOrMeta, shift)
+                                    },
                                     onSelectionChange = {
                                         selected = if (file.absolutePath in selected) selected - file.absolutePath else selected + file.absolutePath
                                     },

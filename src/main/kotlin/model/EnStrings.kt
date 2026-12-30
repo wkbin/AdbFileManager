@@ -637,6 +637,41 @@ class EnStrings : Strings {
     override fun transferMoreRoutes(count: Int) = "+$count more items"
     override val transferCollapseRoutes = "Show less"
 
+    override val imageZoomOut = "Zoom out"
+    override val imageZoomIn = "Zoom in"
+    override val imageResetView = "Reset view"
+    override val imageRotateRight = "Rotate 90°"
+    override val imageExportDialogTitle = "Export Image"
+    override val imageExportToPc = "Export to Computer"
+
+    override val scrcpyDialogTitle = "Screen Mirroring (scrcpy)"
+    override val scrcpyInitializing = "Initializing…"
+    override val scrcpyUnknownError = "An unknown error occurred"
+    override val scrcpyKeepOpenHint = "Keep the app open — mirroring starts automatically once downloaded"
+    override val scrcpyDownloadFailedTitle = "Download Failed"
+    override val scrcpyErrorGuidance =
+        "Check your network connection and retry, or specify a custom scrcpy executable in Settings."
+    override val scrcpySpecifyPath = "Set Custom Path"
+    override val commonRetry = "Retry"
+    override fun scrcpyUnsupportedPlatform(os: String, arch: String, version: String) =
+        "No prebuilt scrcpy package found for $os / $arch (v$version)"
+    override fun scrcpyUnsupportedArchive(name: String) = "Unsupported archive format: $name"
+    override fun scrcpyHttpFailed(code: Int) = "Download failed (HTTP $code)"
+    override val scrcpyExecutableNotFound = "Extracted archive does not contain scrcpy executable"
+    override val scrcpyChmodFailed = "Unable to set executable permission on scrcpy"
+    override val scrcpyVerifyInstallFailed = "Failed to verify scrcpy installation directory"
+    override fun scrcpyInvalidExecutablePath(path: String) = "Invalid scrcpy path: $path"
+    override fun scrcpyGitHubApiFailed(code: Int) = "GitHub API request failed (HTTP $code)"
+    override fun scrcpyTarExtractFailed(output: String) = "tar extraction failed: $output"
+    override val scrcpyTarReadFailed = "Unable to read tar archive"
+    override val scrcpyUnsafeArchivePath = "scrcpy archive contains unsafe entry paths"
+    override val appManagerLoadFailed = "Unable to load installed apps"
+
+    override val folderSyncFilterPlaceholder = "Filter relative path…"
+    override val folderSyncFilterAll = "All"
+    override val folderSyncSelectAllVisible = "Select all"
+    override val folderSyncClearVisible = "Deselect all"
+
     private fun formatFileSize(bytes: Long): String {
         return when {
             bytes < 1024 -> "$bytes B"

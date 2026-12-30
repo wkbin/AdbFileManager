@@ -2,13 +2,17 @@ package data.remote.adb
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import model.AppInfo
 import model.AppListFilter
 import model.RemoteAccessMode
@@ -21,9 +25,11 @@ import top.wkbin.filemanager.generated.resources.Res
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -870,11 +876,11 @@ class AdbFileOperations(
         isEnabled: Boolean = true,
         preloadedMeta: BulkPackageMeta? = null
     ): AppInfo {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val apkPath = preloadedMeta?.apkPath?.takeIf { it.isNotBlank() } ?: getAppApkPath(packageName)
+        val apkPath = preloadedMeta?.apkPath?.takeIf { it.isNotBlank() } ?: getAppApkPath(validPkg)
             ?: return AppInfo(
-                packageName = packageName,
+                packageName = validPkg,
                 detailsLoaded = includeIcon,
                 isSystemApp = isSystemApp,
                 isEnabled = isEnabled
@@ -1135,16 +1141,16 @@ class AdbFileOperations(
     }
 
     suspend fun getAppApkPath(packageName: String): String? {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val result = adb.shell(device, "pm", "path", packageName, throwOnError = false)
+        val result = adb.shell(device, "pm", "path", validPkg, throwOnError = false)
         return result.firstOrNull()?.removePrefix("package:")?.trim()
     }
 
     suspend fun uninstallApp(packageName: String) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "pm", "uninstall", packageName, throwOnError = true)
+        adb.shell(device, "pm", "uninstall", validPkg, throwOnError = true)
     }
 
     suspend fun backupApk(
@@ -1152,11 +1158,11 @@ class AdbFileOperations(
         destinationPath: String,
         onProgress: (Int) -> Unit = {}
     ) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         require(destinationPath.isNotBlank()) { "Backup destination must not be blank" }
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        val apkPath = getAppApkPath(packageName)
-            ?: throw IllegalStateException("APK path not found for $packageName")
+        val apkPath = getAppApkPath(validPkg)
+            ?: throw IllegalStateException("APK path not found for $validPkg")
         withContext(Dispatchers.IO) {
             File(destinationPath).parentFile?.mkdirs()
         }
@@ -1166,28 +1172,28 @@ class AdbFileOperations(
     // ── Advanced App Actions ────────────────────────────────────────
 
     suspend fun launchApp(packageName: String) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "monkey", "-p", shellQuote(packageName), "-c", "android.intent.category.LAUNCHER", "1", throwOnError = false)
+        adb.shell(device, "monkey", "-p", shellQuote(validPkg), "-c", "android.intent.category.LAUNCHER", "1", throwOnError = false)
     }
 
     suspend fun forceStopApp(packageName: String) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "am", "force-stop", shellQuote(packageName), throwOnError = true)
+        adb.shell(device, "am", "force-stop", shellQuote(validPkg), throwOnError = true)
     }
 
     suspend fun clearAppData(packageName: String) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        adb.shell(device, "pm", "clear", shellQuote(packageName), throwOnError = true)
+        adb.shell(device, "pm", "clear", shellQuote(validPkg), throwOnError = true)
     }
 
     suspend fun setAppEnabled(packageName: String, enabled: Boolean) {
-        require(packageName.isNotBlank()) { "Package name must not be blank" }
+        val validPkg = requireValidPackageName(packageName)
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
         val action = if (enabled) "enable" else "disable-user"
-        adb.shell(device, "pm", action, shellQuote(packageName), throwOnError = true)
+        adb.shell(device, "pm", action, shellQuote(validPkg), throwOnError = true)
     }
 
     // ── Device Info & Reboot ────────────────────────────────────────
@@ -1219,20 +1225,53 @@ class AdbFileOperations(
 
     suspend fun takeScreenshot(destinationPath: String) {
         val device = currentDeviceProvider() ?: throw AdbDeviceNotFoundException()
-        if ((adb as? KadbAdb)?.screenshot(device, File(destinationPath)) == true) return
+        val destination = File(destinationPath).absoluteFile
+        if ((adb as? KadbAdb)?.screenshot(device, destination) == true) return
         withContext(Dispatchers.IO) {
-            val file = File(destinationPath)
-            file.parentFile?.mkdirs()
-            file.outputStream().use { output ->
-                val process = ProcessBuilder(
-                    adb.getAdbPath(), "-s", device.deviceId, "exec-out", "screencap", "-p"
-                ).start()
-                process.inputStream.copyTo(output)
-                val exitCode = process.waitFor()
-                if (exitCode != 0) {
-                    val err = process.errorStream.bufferedReader().readText()
-                    throw AdbException("screencap failed (exit $exitCode): $err")
+            val parent = destination.parentFile
+            parent?.mkdirs()
+            val tempFile = File.createTempFile(".afm-screen-", ".png", parent)
+            var process: Process? = null
+            try {
+                withTimeout(SCREENSHOT_TIMEOUT_MS) {
+                    val started = ProcessBuilder(
+                        adb.getAdbPath(), "-s", device.deviceId, "exec-out", "screencap", "-p"
+                    ).start()
+                    process = started
+                    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                        if (cause != null && started.isAlive) started.destroyForcibly()
+                    }
+                    try {
+                        val stderrDeferred = async(Dispatchers.IO) {
+                            started.errorStream.bufferedReader().use { it.readText().trim() }
+                        }
+                        tempFile.outputStream().buffered().use { output ->
+                            started.inputStream.use { input -> input.copyTo(output) }
+                        }
+                        if (!started.waitFor(5, TimeUnit.SECONDS)) {
+                            started.destroyForcibly()
+                            throw AdbException("screencap process did not terminate in time")
+                        }
+                        val exitCode = started.exitValue()
+                        val err = stderrDeferred.await()
+                        if (exitCode != 0) {
+                            throw AdbException("screencap failed (exit $exitCode): $err")
+                        }
+                    } finally {
+                        cancelHandle?.dispose()
+                    }
                 }
+                val header = tempFile.inputStream().use { it.readNBytes(PNG_SIGNATURE.size) }
+                if (!header.contentEquals(PNG_SIGNATURE)) {
+                    throw AdbException("Device did not return a valid PNG screenshot")
+                }
+                Files.move(tempFile.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } catch (timeout: TimeoutCancellationException) {
+                process?.destroyForcibly()
+                throw AdbException("screencap timed out after ${SCREENSHOT_TIMEOUT_MS}ms", timeout)
+            } finally {
+                process?.takeIf { it.isAlive }?.destroyForcibly()
+                tempFile.delete()
             }
         }
     }
@@ -1375,6 +1414,17 @@ class AdbFileOperations(
         private const val REMOTE_STAGE_PREFIX = "adb-file-manager-"
         private const val CLIPBOARD_READER_PACKAGE = "top.wkbin.filemanager.clipboard"
         private val CLIPBOARD_READER_RESULTS = setOf("CANCELLED", "UNAVAILABLE", "TOO_LARGE")
+        private const val SCREENSHOT_TIMEOUT_MS = 20_000L
+        private val PNG_SIGNATURE = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+        private val VALID_PACKAGE_NAME_REGEX = Regex("^[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)+$")
+
+        internal fun requireValidPackageName(packageName: String): String {
+            val trimmed = packageName.trim()
+            require(trimmed.isNotEmpty() && VALID_PACKAGE_NAME_REGEX.matches(trimmed)) {
+                "Invalid Android package name: $packageName"
+            }
+            return trimmed
+        }
 
         @OptIn(ExperimentalResourceApi::class)
         private suspend fun loadClipboardReader(): ByteArray =

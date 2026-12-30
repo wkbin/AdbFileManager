@@ -72,7 +72,7 @@ internal fun FileManagerViewModel.loadInstalledApps(filter: AppListFilter, openD
                 .forEach { loadAppDetails(it, includeIcon = false) }
         } catch (e: Exception) {
             _state.update { it.copy(appListLoading = false) }
-            _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: "Failed to load apps"))
+            _effect.emit(FileManagerEffect.ShowErrorTips(e.message ?: strings.appManagerLoadFailed))
         }
     }
 }
@@ -248,7 +248,9 @@ internal fun FileManagerViewModel.inspectLocalApk(file: File) {
     deviceScope.launch(Dispatchers.IO) {
         try {
             val preview = inspectApkForDevice(file, device)
+            val previousTempDir = _state.value.pendingApkPreview?.temporaryDirectoryToClean
             _state.update { it.copy(pendingApkPreview = preview) }
+            previousTempDir?.let(::cleanupTempApkDir)
         } catch (e: Exception) {
             _effect.emit(FileManagerEffect.ShowErrorTips("${StringsManager.strings.value.apkInspectFailed}: ${e.message.orEmpty()}"))
         } finally {
@@ -260,20 +262,34 @@ internal fun FileManagerViewModel.inspectLocalApk(file: File) {
 internal fun FileManagerViewModel.inspectRemoteApk(fileName: String) {
     val device = transferDevice() ?: return
     val state = _state.value
-    val remotePath = "${directoryPath}/$fileName"
+    val remotePath = if (directoryPath.isEmpty()) fileName else "$directoryPath/$fileName"
     _state.update { it.copy(operationInProgress = true) }
     deviceScope.launch(Dispatchers.IO) {
         val tempDir = Files.createTempDirectory("afm-apk-inspect-").toFile().apply { deleteOnExit() }
+        trackedTempApkDirs += tempDir
         val tempApk = File(tempDir, fileName).apply { deleteOnExit() }
+        var publishedToState = false
         try {
             adbDevicePoller.filesFor(device).pull(remotePath, tempApk.absolutePath, state.accessMode, state.runAsPackage)
-            val preview = inspectApkForDevice(tempApk, device)
+            val preview = inspectApkForDevice(tempApk, device).copy(temporaryDirectoryToClean = tempDir)
+            val previousTempDir = _state.value.pendingApkPreview?.temporaryDirectoryToClean
             _state.update { it.copy(pendingApkPreview = preview) }
+            publishedToState = true
+            previousTempDir?.let(::cleanupTempApkDir)
         } catch (e: Exception) {
             _effect.emit(FileManagerEffect.ShowErrorTips("${StringsManager.strings.value.apkInspectFailed}: ${e.message.orEmpty()}"))
         } finally {
+            if (!publishedToState) cleanupTempApkDir(tempDir)
             _state.update { it.copy(operationInProgress = false) }
         }
+    }
+}
+
+internal fun FileManagerViewModel.dismissApkPreview() {
+    val tempDir = _state.value.pendingApkPreview?.temporaryDirectoryToClean
+    _state.update { it.copy(pendingApkPreview = null) }
+    if (tempDir != null) {
+        viewModelScopeCleanup(tempDir)
     }
 }
 
@@ -289,6 +305,8 @@ private suspend fun FileManagerViewModel.inspectApkForDevice(file: File, device:
 internal fun FileManagerViewModel.installLocalApk(file: File) {
     val device = transferDevice() ?: return
     val operations = adbDevicePoller.filesFor(device)
+    val pendingPreview = _state.value.pendingApkPreview
+    val tempDirToClean = pendingPreview?.takeIf { it.localFile == file }?.temporaryDirectoryToClean
     _state.update { it.copy(pendingApkPreview = null) }
     enqueueTransfer(
         title = file.name,
@@ -296,18 +314,24 @@ internal fun FileManagerViewModel.installLocalApk(file: File) {
         totalBytes = file.length(),
         device = device
     ) { taskId ->
-        operations.installLocalPackage(file) { pct ->
-            transferQueue.updateProgress(
-                taskId = taskId,
-                bytesTransferred = file.length() * pct / 100L,
-                totalBytes = file.length(),
-                currentItemLabel = if (pct >= 99) "pm install..." else file.name
-            )
-        }
-        _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.apkInstallSuccess))
-        if (fileDevice?.deviceId == device.deviceId && _state.value.showAppManager) {
-            appInfoCache.clear()
-            loadInstalledApps(_state.value.appListFilter, openDialog = false)
+        try {
+            operations.installLocalPackage(file) { pct ->
+                transferQueue.updateProgress(
+                    taskId = taskId,
+                    bytesTransferred = file.length() * pct / 100L,
+                    totalBytes = file.length(),
+                    currentItemLabel = if (pct >= 99) "pm install..." else file.name
+                )
+            }
+            tempDirToClean?.let(::cleanupTempApkDir)
+            _effect.emit(FileManagerEffect.ShowSuccessTips(StringsManager.strings.value.apkInstallSuccess))
+            if (fileDevice?.deviceId == device.deviceId && _state.value.showAppManager) {
+                appInfoCache.clear()
+                loadInstalledApps(_state.value.appListFilter, openDialog = false)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            tempDirToClean?.let(::cleanupTempApkDir)
+            throw cancelled
         }
     }
 }

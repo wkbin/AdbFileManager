@@ -121,9 +121,11 @@ class FileManagerViewModel(
     internal var stopScreenRecording: CompletableDeferred<Unit>? = null
     internal val appLabelSemaphore = Semaphore(2)
     internal val appIconSemaphore = Semaphore(2)
+    internal val thumbnailPullSemaphore = Semaphore(3)
     internal val appDetailsRequested = Collections.synchronizedSet(mutableSetOf<String>())
     internal val appInfoCache = ConcurrentHashMap<String, AppInfo>()
     internal val bulkPackageMetaCache = ConcurrentHashMap<String, data.remote.adb.BulkPackageMeta>()
+    internal val trackedTempApkDirs: MutableSet<File> = ConcurrentHashMap.newKeySet()
     private val backHistory = ArrayDeque<String>()
     private val forwardHistory = ArrayDeque<String>()
 
@@ -222,10 +224,22 @@ class FileManagerViewModel(
             }
         }
 
+    internal fun cleanupTempApkDir(dir: File) {
+        trackedTempApkDirs.remove(dir)
+        runCatching { dir.deleteRecursively() }
+    }
+
+    internal fun viewModelScopeCleanup(dir: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupTempApkDir(dir)
+        }
+    }
+
     private fun cleanupPreviewTempFiles(snapshot: FileManagerState) {
         runCatching { snapshot.previewImageFile?.delete() }
         runCatching { snapshot.archivePreviewFile?.delete() }
         runCatching { snapshot.sqlitePreviewFile?.delete() }
+        snapshot.pendingApkPreview?.temporaryDirectoryToClean?.let(::cleanupTempApkDir)
     }
 
     fun showFileDevice(device: AdbDevice?) {
@@ -371,6 +385,7 @@ class FileManagerViewModel(
             is FileManagerIntent.MoveFile -> moveFile(intent.fileName, intent.destPath)
             FileManagerIntent.ToggleSelectionMode -> toggleSelectionMode()
             is FileManagerIntent.ToggleFileSelection -> toggleFileSelection(intent.fileName)
+            is FileManagerIntent.SelectFilesWithMode -> selectFilesWithMode(intent.fileNames, intent.toggleSingle)
             FileManagerIntent.SelectAllFiles -> selectAllFiles()
             FileManagerIntent.ClearFileSelection -> clearFileSelection()
             FileManagerIntent.RequestBatchDeleteConfirmation -> requestBatchDeleteConfirmation()
@@ -396,7 +411,7 @@ class FileManagerViewModel(
             is FileManagerIntent.SetAppEnabled -> setAppEnabled(intent.packageName, intent.enabled)
             is FileManagerIntent.InspectLocalApk -> inspectLocalApk(intent.file)
             is FileManagerIntent.InspectRemoteApk -> inspectRemoteApk(intent.fileName)
-            FileManagerIntent.DismissApkPreview -> _state.update { it.copy(pendingApkPreview = null) }
+            FileManagerIntent.DismissApkPreview -> dismissApkPreview()
             is FileManagerIntent.InstallLocalApk -> installLocalApk(intent.file)
             FileManagerIntent.ShowDeviceInfo -> {
                 _state.update { it.copy(showDeviceInfoDialog = true) }
@@ -1303,6 +1318,22 @@ class FileManagerViewModel(
         }
     }
 
+    private fun selectFilesWithMode(fileNames: Set<String>, toggleSingle: Boolean) {
+        if (fileNames.isEmpty()) return
+        _state.update { state ->
+            val nextSelected = if (toggleSingle) {
+                val target = fileNames.first()
+                if (target in state.selectedFiles) state.selectedFiles - target else state.selectedFiles + target
+            } else {
+                state.selectedFiles + fileNames
+            }
+            state.copy(
+                selectionMode = nextSelected.isNotEmpty(),
+                selectedFiles = nextSelected
+            )
+        }
+    }
+
     private fun selectAllFiles() {
         val files = _state.value.files
         if (files is LoadState.Success) {
@@ -1421,6 +1452,7 @@ class FileManagerViewModel(
 
     override fun onCleared() {
         cleanupPreviewTempFiles(_state.value)
+        trackedTempApkDirs.toList().forEach(::cleanupTempApkDir)
         transferChannel.close()
         transferQueue.cancelAll()
         screenMirrorJob?.cancel()

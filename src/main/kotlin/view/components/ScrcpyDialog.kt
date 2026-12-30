@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import model.StringsManager
+import model.formatBytes
 import view.state.ScrcpyPhase
 
 @Composable
@@ -40,6 +42,7 @@ fun ScrcpyDialog(
     onOpenSettings: () -> Unit
 ) {
     if (!visible) return
+    val strings by StringsManager.strings.collectAsState()
 
     Dialog(
         onDismissRequest = {
@@ -76,7 +79,7 @@ fun ScrcpyDialog(
                     )
                     Column {
                         Text(
-                            text = "一键投屏 (scrcpy)",
+                            text = strings.scrcpyDialogTitle,
                             style = FluentTheme.typography.subtitle,
                             color = FluentTheme.colors.text.text.primary
                         )
@@ -105,15 +108,14 @@ fun ScrcpyDialog(
                     }
                     ScrcpyPhase.ERROR -> {
                         ErrorPhaseContent(
-                            errorMessage = error ?: "发生未知错误",
+                            errorMessage = error ?: strings.scrcpyUnknownError,
                             onRetry = onRetry,
                             onDismiss = onDismiss,
                             onOpenSettings = onOpenSettings
                         )
                     }
                     ScrcpyPhase.IDLE -> {
-                        // 显示检查中作为默认
-                        CheckingPhaseContent("正在初始化…")
+                        CheckingPhaseContent(strings.scrcpyInitializing)
                     }
                 }
             }
@@ -123,6 +125,7 @@ fun ScrcpyDialog(
 
 @Composable
 private fun CheckingPhaseContent(statusText: String) {
+    val strings by StringsManager.strings.collectAsState()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -133,7 +136,7 @@ private fun CheckingPhaseContent(statusText: String) {
             strokeWidth = 3.dp
         )
         Text(
-            text = statusText.ifEmpty { "正在检查 scrcpy 最新版本…" },
+            text = statusText.ifEmpty { strings.scrcpyChecking },
             style = FluentTheme.typography.body,
             color = FluentTheme.colors.text.text.secondary,
             textAlign = TextAlign.Center
@@ -148,6 +151,7 @@ private fun DownloadingPhaseContent(
     totalBytes: Long,
     statusText: String
 ) {
+    val strings by StringsManager.strings.collectAsState()
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
         animationSpec = tween(durationMillis = 200),
@@ -159,7 +163,7 @@ private fun DownloadingPhaseContent(
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = statusText.ifEmpty { "正在下载 scrcpy…" },
+            text = statusText.ifEmpty { "${strings.scrcpyDownloading}…" },
             style = FluentTheme.typography.body,
             color = FluentTheme.colors.text.text.primary
         )
@@ -180,7 +184,7 @@ private fun DownloadingPhaseContent(
             color = FluentTheme.colors.text.text.secondary
         )
         Text(
-            text = "请勿关闭应用，下载完成后将自动启动投屏",
+            text = strings.scrcpyKeepOpenHint,
             style = FluentTheme.typography.caption,
             color = FluentTheme.colors.text.text.secondary,
             textAlign = TextAlign.Center
@@ -190,6 +194,7 @@ private fun DownloadingPhaseContent(
 
 @Composable
 private fun ExtractingPhaseContent(statusText: String) {
+    val strings by StringsManager.strings.collectAsState()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -200,7 +205,7 @@ private fun ExtractingPhaseContent(statusText: String) {
             strokeWidth = 3.dp
         )
         Text(
-            text = statusText.ifEmpty { "正在解压文件…" },
+            text = statusText.ifEmpty { strings.scrcpyExtracting },
             style = FluentTheme.typography.body,
             color = FluentTheme.colors.text.text.secondary,
             textAlign = TextAlign.Center
@@ -215,6 +220,7 @@ private fun ErrorPhaseContent(
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val strings by StringsManager.strings.collectAsState()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -227,11 +233,10 @@ private fun ErrorPhaseContent(
             modifier = Modifier.size(48.dp)
         )
         Text(
-            text = "下载失败",
+            text = strings.scrcpyDownloadFailedTitle,
             style = FluentTheme.typography.bodyStrong,
             color = FluentTheme.colors.system.critical
         )
-        // 错误详情
         Surface(
             color = FluentTheme.colors.system.criticalBackground.copy(alpha = 0.4f),
             shape = FluentTheme.shapes.overlay
@@ -245,7 +250,7 @@ private fun ErrorPhaseContent(
             )
         }
         Text(
-            text = "请检查网络连接后重试，或在「设置」中手动指定 scrcpy 路径。",
+            text = strings.scrcpyErrorGuidance,
             style = FluentTheme.typography.caption,
             color = FluentTheme.colors.text.text.secondary,
             textAlign = TextAlign.Center
@@ -255,12 +260,12 @@ private fun ErrorPhaseContent(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedButton(onClick = onDismiss) {
-                Text("关闭")
+                Text(strings.appClose)
             }
             OutlinedButton(onClick = onOpenSettings) {
                 Icon(Icons.Regular.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("手动指定路径")
+                Text(strings.scrcpySpecifyPath)
             }
             Button(onClick = onRetry) {
                 Icon(
@@ -269,20 +274,8 @@ private fun ErrorPhaseContent(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("重试")
+                Text(strings.commonRetry)
             }
         }
     }
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val units = arrayOf("KB", "MB", "GB")
-    var value = bytes.toDouble()
-    var unitIndex = -1
-    while (value >= 1024 && unitIndex < units.lastIndex) {
-        value /= 1024
-        unitIndex++
-    }
-    return "%.1f %s".format(value, units[unitIndex])
 }

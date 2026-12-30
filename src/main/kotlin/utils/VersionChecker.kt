@@ -1,11 +1,10 @@
 package utils
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.File
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -103,9 +102,10 @@ object VersionChecker {
                         null
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 println("检查更新失败: ${e.message}")
-                e.printStackTrace()
                 null
             }
         }

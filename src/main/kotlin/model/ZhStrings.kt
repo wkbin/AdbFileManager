@@ -635,6 +635,40 @@ class ZhStrings : Strings {
     override fun transferMoreRoutes(count: Int) = "展开其余 $count 项"
     override val transferCollapseRoutes = "收起列表"
 
+    override val imageZoomOut = "缩小"
+    override val imageZoomIn = "放大"
+    override val imageResetView = "重置视图"
+    override val imageRotateRight = "顺时针旋转 90°"
+    override val imageExportDialogTitle = "导出图片"
+    override val imageExportToPc = "导出到电脑"
+
+    override val scrcpyDialogTitle = "一键投屏 (scrcpy)"
+    override val scrcpyInitializing = "正在初始化…"
+    override val scrcpyUnknownError = "发生未知错误"
+    override val scrcpyKeepOpenHint = "请勿关闭应用，下载完成后将自动启动投屏"
+    override val scrcpyDownloadFailedTitle = "下载失败"
+    override val scrcpyErrorGuidance = "请检查网络连接后重试，或在「设置」中手动指定 scrcpy 路径。"
+    override val scrcpySpecifyPath = "手动指定路径"
+    override val commonRetry = "重试"
+    override fun scrcpyUnsupportedPlatform(os: String, arch: String, version: String) =
+        "未找到适用于 $os / $arch 的 scrcpy 安装包（版本 $version）"
+    override fun scrcpyUnsupportedArchive(name: String) = "不支持的压缩格式: $name"
+    override fun scrcpyHttpFailed(code: Int) = "下载失败，HTTP $code"
+    override val scrcpyExecutableNotFound = "解压完成但未找到 scrcpy 可执行文件"
+    override val scrcpyChmodFailed = "无法设置 scrcpy 可执行权限"
+    override val scrcpyVerifyInstallFailed = "scrcpy 安装目录校验失败"
+    override fun scrcpyInvalidExecutablePath(path: String) = "scrcpy 路径无效: $path"
+    override fun scrcpyGitHubApiFailed(code: Int) = "GitHub API 请求失败，HTTP $code"
+    override fun scrcpyTarExtractFailed(output: String) = "tar 解压失败: $output"
+    override val scrcpyTarReadFailed = "无法读取 tar 压缩包"
+    override val scrcpyUnsafeArchivePath = "scrcpy 压缩包包含不安全路径"
+    override val appManagerLoadFailed = "加载应用列表失败"
+
+    override val folderSyncFilterPlaceholder = "按相对路径过滤…"
+    override val folderSyncFilterAll = "全部"
+    override val folderSyncSelectAllVisible = "全选当前"
+    override val folderSyncClearVisible = "取消全选"
+
     private fun formatFileSize(bytes: Long): String {
         return when {
             bytes < 1024 -> "$bytes B"

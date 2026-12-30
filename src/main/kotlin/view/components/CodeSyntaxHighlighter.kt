@@ -42,6 +42,33 @@ internal fun syntaxLanguage(fileName: String): String = when (fileName.substring
     else -> "Plain text"
 }
 
+private val REGEX_XML_COMMENT = Regex("<!--[\\s\\S]*?-->")
+private val REGEX_XML_TAG = Regex("</?[A-Za-z][^>]*?>")
+private val REGEX_XML_STRING = Regex("(['\"])(?:\\\\.|(?!\\1).)*?\\1")
+
+private val REGEX_MD_HEADING = Regex("(?m)^\\s{0,3}#{1,6}\\s+.*$")
+private val REGEX_MD_CODE = Regex("`{1,3}[^`]*`{1,3}")
+private val REGEX_MD_QUOTE = Regex("(?m)^\\s*>.*$")
+private val REGEX_MD_LINK = Regex("\\[[^]]+]\\([^)]+\\)")
+
+private val REGEX_C_COMMENT = Regex("/\\*[\\s\\S]*?\\*/|(?m)//.*$")
+private val REGEX_HASH_COMMENT = Regex("(?m)(?<!\\\\)#.*$")
+private val REGEX_SQL_COMMENT = Regex("(?m)--.*$")
+private val REGEX_PROPERTY_KEY = Regex("(?m)([A-Za-z_][\\w.-]*|\"(?:\\\\.|[^\"\\\\])*\")(?=\\s*[:=])")
+private val REGEX_QUOTED_STRING = Regex("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'")
+private val REGEX_NUMBER = Regex("(?<![\\w.])(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)(?![\\w.])")
+
+private val C_COMMENT_LANGUAGES = setOf("Kotlin", "Java", "JavaScript", "CSS", "SQL", "Config")
+private val HASH_COMMENT_LANGUAGES = setOf("Python", "Shell", "YAML", "Config")
+private val PROPERTY_LANGUAGES = setOf("JSON", "YAML", "Config")
+
+private val KEYWORD_REGEX_BY_LANGUAGE: Map<String, Regex> by lazy {
+    listOf("Kotlin", "Java", "JavaScript", "Python", "SQL", "JSON", "Shell").associateWith { lang ->
+        val words = keywordsFor(lang)
+        Regex("\\b(?:${words.joinToString("|") { Regex.escape(it) }})\\b", RegexOption.IGNORE_CASE)
+    }
+}
+
 internal fun syntaxTokens(text: String, fileName: String): List<SyntaxToken> {
     if (text.isEmpty() || text.length > MAX_HIGHLIGHT_LENGTH) return emptyList()
     val language = syntaxLanguage(fileName)
@@ -53,42 +80,49 @@ internal fun syntaxTokens(text: String, fileName: String): List<SyntaxToken> {
     fun add(regex: Regex, type: SyntaxTokenType, group: Int = 0) {
         regex.findAll(text).forEach { match ->
             val range = match.groups[group]?.range ?: return@forEach
-            if (range.first < 0 || range.last >= text.length || (range.first..range.last).any { occupied[it] }) {
-                return@forEach
+            if (range.first < 0 || range.last >= text.length) return@forEach
+            var overlaps = false
+            for (idx in range.first..range.last) {
+                if (occupied[idx]) {
+                    overlaps = true
+                    break
+                }
             }
-            (range.first..range.last).forEach { occupied[it] = true }
+            if (overlaps) return@forEach
+            for (idx in range.first..range.last) {
+                occupied[idx] = true
+            }
             tokens += SyntaxToken(range.first, range.last + 1, type)
         }
     }
 
     when (language) {
         "Markup" -> {
-            add(Regex("<!--[\\s\\S]*?-->"), SyntaxTokenType.COMMENT)
-            add(Regex("</?[A-Za-z][^>]*?>"), SyntaxTokenType.TAG)
-            add(Regex("(['\"])(?:\\\\.|(?!\\1).)*?\\1"), SyntaxTokenType.STRING)
+            add(REGEX_XML_COMMENT, SyntaxTokenType.COMMENT)
+            add(REGEX_XML_TAG, SyntaxTokenType.TAG)
+            add(REGEX_XML_STRING, SyntaxTokenType.STRING)
         }
         "Markdown" -> {
-            add(Regex("(?m)^\\s{0,3}#{1,6}\\s+.*$"), SyntaxTokenType.TAG)
-            add(Regex("`{1,3}[^`]*`{1,3}"), SyntaxTokenType.STRING)
-            add(Regex("(?m)^\\s*>.*$"), SyntaxTokenType.COMMENT)
-            add(Regex("\\[[^]]+]\\([^)]+\\)"), SyntaxTokenType.PROPERTY)
+            add(REGEX_MD_HEADING, SyntaxTokenType.TAG)
+            add(REGEX_MD_CODE, SyntaxTokenType.STRING)
+            add(REGEX_MD_QUOTE, SyntaxTokenType.COMMENT)
+            add(REGEX_MD_LINK, SyntaxTokenType.PROPERTY)
         }
         else -> {
-            if (language in setOf("Kotlin", "Java", "JavaScript", "CSS", "SQL", "Config")) {
-                add(Regex("/\\*[\\s\\S]*?\\*/|(?m)//.*$"), SyntaxTokenType.COMMENT)
+            if (language in C_COMMENT_LANGUAGES) {
+                add(REGEX_C_COMMENT, SyntaxTokenType.COMMENT)
             }
-            if (language in setOf("Python", "Shell", "YAML", "Config")) {
-                add(Regex("(?m)(?<!\\\\)#.*$"), SyntaxTokenType.COMMENT)
+            if (language in HASH_COMMENT_LANGUAGES) {
+                add(REGEX_HASH_COMMENT, SyntaxTokenType.COMMENT)
             }
-            if (language == "SQL") add(Regex("(?m)--.*$"), SyntaxTokenType.COMMENT)
-            if (language in setOf("JSON", "YAML", "Config")) {
-                add(Regex("(?m)([A-Za-z_][\\w.-]*|\"(?:\\\\.|[^\"\\\\])*\")(?=\\s*[:=])"), SyntaxTokenType.PROPERTY)
+            if (language == "SQL") add(REGEX_SQL_COMMENT, SyntaxTokenType.COMMENT)
+            if (language in PROPERTY_LANGUAGES) {
+                add(REGEX_PROPERTY_KEY, SyntaxTokenType.PROPERTY)
             }
-            add(Regex("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'"), SyntaxTokenType.STRING)
-            add(Regex("(?<![\\w.])(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)(?![\\w.])"), SyntaxTokenType.NUMBER)
-            val keywords = keywordsFor(language)
-            if (keywords.isNotEmpty()) {
-                add(Regex("\\b(?:${keywords.joinToString("|") { Regex.escape(it) }})\\b", RegexOption.IGNORE_CASE), SyntaxTokenType.KEYWORD)
+            add(REGEX_QUOTED_STRING, SyntaxTokenType.STRING)
+            add(REGEX_NUMBER, SyntaxTokenType.NUMBER)
+            KEYWORD_REGEX_BY_LANGUAGE[language]?.let { kwRegex ->
+                add(kwRegex, SyntaxTokenType.KEYWORD)
             }
         }
     }

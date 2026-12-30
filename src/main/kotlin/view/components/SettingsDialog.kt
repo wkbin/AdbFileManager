@@ -563,7 +563,7 @@ fun SettingsDialog(
                         enabled = !isUpdatingScrcpy,
                         onClick = {
                             isUpdatingScrcpy = true
-                            scrcpyUpdateStatus = "Checking..."
+                            scrcpyUpdateStatus = strings.scrcpyChecking
                             coroutineScope.launch {
                                 runCatching {
                                     ScrcpyManager.forceUpdate(
