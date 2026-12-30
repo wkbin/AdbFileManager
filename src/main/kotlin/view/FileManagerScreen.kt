@@ -833,6 +833,7 @@ private fun FileListView(
                                 directoryKey = viewModel.currentDirectoryPath,
                                 selectionMode = state.selectionMode,
                                 isSelected = file.fileName in state.selectedFiles,
+                                initialThumbnail = { viewModel.peekThumbnailBitmap(file) },
                                 fetchThumbnail = { viewModel.fetchThumbnailFile(file) },
                                 isHighlighted = file.fileName == state.highlightedFileName,
                                 isFocused = file.fileName == focusedFileName,

@@ -1,13 +1,36 @@
-# ADB File Manager
+<div align="center">
+  <img src="packaging/icons/app_logo.png" width="96" height="96" alt="ADB File Manager Logo" />
+  <h1>ADB File Manager</h1>
+  <p><strong>A modern dual-pane desktop file manager &amp; developer toolkit for Android devices, built with Kotlin, Compose Desktop, and Fluent UI.</strong></p>
 
-*Read this in [English](README.md) | [中文](README_zh.md)*
+  <p>
+    <a href="https://kotlinlang.org/"><img src="https://img.shields.io/badge/Kotlin-2.4.10-blue.svg" alt="Kotlin" /></a>
+    <a href="https://www.jetbrains.com/lp/compose-multiplatform/"><img src="https://img.shields.io/badge/Compose-1.9.0-green.svg" alt="Compose" /></a>
+    <a href="https://github.com/wkbin/AdbFileManager/releases/latest"><img src="https://img.shields.io/badge/version-v3.4.0-orange.svg" alt="Version" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(arm64%2Fx64)%20%7C%20Linux-informational.svg" alt="Platform" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey.svg" alt="License" /></a>
+  </p>
 
-A desktop file manager for browsing and managing Android devices through ADB, built with Kotlin, Compose Desktop, and Fluent UI.
+  <p>
+    <a href="https://github.com/wkbin/AdbFileManager/releases/latest"><strong>Download Latest Release</strong></a>
+    &nbsp;·&nbsp;
+    <a href="README.md">English</a>
+    &nbsp;·&nbsp;
+    <a href="README_zh.md">简体中文</a>
+  </p>
+</div>
 
-![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
-![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.4.0-orange.svg)
-![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
+<p align="center">
+  <img src="docs/images/hero-dual-pane.png" width="100%" alt="Dual-pane ADB File Manager with background transfer queue" />
+</p>
+
+## Screenshots
+
+| Fluent Dark Mode & Thumbnail Grid | Docked Logcat & Multi-Tab Terminal |
+| :---: | :---: |
+| <img src="docs/images/dark-grid-thumbnails.png" width="100%" alt="Dark Mode and Thumbnail Grid View" /> | <img src="docs/images/logcat-and-terminal.png" width="100%" alt="Docked Logcat and Multi-Tab Terminal" /> |
+| **Device Status, Battery & Storage Dashboard** | **Built-in SQLite3 Database & DDL Viewer** |
+| <img src="docs/images/device-dashboard.png" width="100%" alt="Device Status and Hardware Dashboard" /> | <img src="docs/images/sqlite-viewer.png" width="100%" alt="Built-in SQLite3 Database Viewer" /> |
 
 ## Highlights
 

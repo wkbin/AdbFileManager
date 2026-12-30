@@ -887,6 +887,11 @@ fun LocalFilePane(
                                     onModifierClick = { ctrlOrMeta, shift ->
                                         handleLocalModifierClick(file.absolutePath, ctrlOrMeta, shift)
                                     },
+                                    initialThumbnail = {
+                                        if (file.isFile && isImageFile(file.name)) {
+                                            utils.ThumbnailCacheManager.peekMemoryBitmap(file)
+                                        } else null
+                                    },
                                     fetchThumbnail = { file.takeIf { it.isFile && isImageFile(it.name) && it.length() <= 16L * 1024L * 1024L } },
                                     dragModifier = Modifier.localFileDndSource(file),
                                     allowAdministrativeActions = true,

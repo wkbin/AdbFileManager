@@ -212,6 +212,21 @@ internal fun FileManagerViewModel.previewHex(fileName: String) {
     }
 }
 
+internal fun FileManagerViewModel.peekThumbnailBitmapImpl(file: FileItem): androidx.compose.ui.graphics.ImageBitmap? {
+    val device = transferDevice() ?: return null
+    if (file.isDir || file.sizeBytes > FileManagerViewModel.THUMBNAIL_MAX_BYTES) return null
+    val cacheDir = ThumbnailCacheManager.defaultCacheDir()
+    val key = ThumbnailCacheManager.cacheKey(
+        device.deviceId,
+        directoryPath,
+        file.fileName,
+        file.sizeBytes,
+        file.modifiedEpochSeconds
+    )
+    val cached = File(cacheDir, "$key.thumb")
+    return ThumbnailCacheManager.peekMemoryBitmap(cached)
+}
+
 internal suspend fun FileManagerViewModel.fetchThumbnailFileImpl(file: FileItem): File? {
     val device = transferDevice() ?: return null
     if (file.isDir || file.sizeBytes > FileManagerViewModel.THUMBNAIL_MAX_BYTES) return null

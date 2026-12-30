@@ -52,6 +52,13 @@ java {
     }
 }
 
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "generateReadmeScreenshots",
+        System.getProperty("generateReadmeScreenshots", "false")
+    )
+}
+
 compose.desktop {
     application {
         mainClass = "MainKt"

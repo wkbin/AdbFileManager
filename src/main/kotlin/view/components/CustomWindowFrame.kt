@@ -65,12 +65,7 @@ fun FrameWindowScope.CustomWindowFrame(
     onCloseRequest: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    // 关于对话框状态
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var aliasVersion by remember { mutableStateOf(0) }
-    var renamingDevice by remember { mutableStateOf<AdbDevice?>(null) }
     var isMaximized by remember { mutableStateOf(isWindowMaximized(window)) }
-    val strings by StringsManager.strings.collectAsState()
 
     InstallUndecoratedWindowResizer(window)
 
@@ -83,6 +78,47 @@ fun FrameWindowScope.CustomWindowFrame(
             window.removeWindowStateListener(stateListener)
         }
     }
+
+    CustomWindowChrome(
+        title = title,
+        currentDevice = currentDevice,
+        devices = devices,
+        isMaximized = isMaximized,
+        onConnect = onConnect,
+        onTerminalClick = onTerminalClick,
+        onSettingsClick = onSettingsClick,
+        onMultiDeviceClick = onMultiDeviceClick,
+        onMinimizeClick = { window.isMinimized = true },
+        onToggleMaximizeClick = {
+            toggleWindowMaximize(window)
+            isMaximized = isWindowMaximized(window)
+        },
+        onCloseRequest = onCloseRequest,
+        dragAreaWrapper = { inner -> MoveableWindowArea(content = inner) },
+        content = content
+    )
+}
+
+@Composable
+internal fun CustomWindowChrome(
+    title: String,
+    currentDevice: AdbDevice?,
+    devices: List<AdbDevice>,
+    isMaximized: Boolean = false,
+    onConnect: (device: AdbDevice) -> Unit = {},
+    onTerminalClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
+    onMultiDeviceClick: (() -> Unit)? = null,
+    onMinimizeClick: () -> Unit = {},
+    onToggleMaximizeClick: () -> Unit = {},
+    onCloseRequest: () -> Unit = {},
+    dragAreaWrapper: @Composable (@Composable (Modifier) -> Unit) -> Unit = { inner -> inner(Modifier) },
+    content: @Composable () -> Unit
+) {
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var aliasVersion by remember { mutableStateOf(0) }
+    var renamingDevice by remember { mutableStateOf<AdbDevice?>(null) }
+    val strings by StringsManager.strings.collectAsState()
 
     Surface(
         modifier = Modifier
@@ -98,7 +134,7 @@ fun FrameWindowScope.CustomWindowFrame(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 // 可拖动区域
-                MoveableWindowArea { dragModifier ->
+                dragAreaWrapper { dragModifier ->
                     Row(
                         modifier = dragModifier
                             .fillMaxWidth()
@@ -203,7 +239,7 @@ fun FrameWindowScope.CustomWindowFrame(
                         ) {
                             TooltipIconButton(
                                 tooltip = strings.windowMinimize,
-                                onClick = { window.isMinimized = true },
+                                onClick = onMinimizeClick,
                                 modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
@@ -216,10 +252,7 @@ fun FrameWindowScope.CustomWindowFrame(
                             val maxTooltip = if (isMaximized) strings.windowRestore else strings.windowMaximize
                             TooltipIconButton(
                                 tooltip = maxTooltip,
-                                onClick = {
-                                    toggleWindowMaximize(window)
-                                    isMaximized = isWindowMaximized(window)
-                                },
+                                onClick = onToggleMaximizeClick,
                                 modifier = Modifier.size(38.dp)
                             ) {
                                 WindowMaxRestoreGlyph(

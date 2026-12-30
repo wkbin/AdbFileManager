@@ -300,16 +300,17 @@ private fun KeepAlivePanel(
 }
 
 @Composable
-private fun TerminalTabBar(
-    sessions: List<AdbShellSession>,
+internal fun TerminalTabBar(
+    sessions: List<AdbShellSession> = emptyList(),
+    terminalTabCount: Int = sessions.size,
     selectedIndex: Int,
     showLogcatTab: Boolean = true,
     canOpenNewTerminal: Boolean = true,
-    onSelectFiles: () -> Unit,
-    onSelectLogcat: () -> Unit,
-    onSelectTerminal: (Int) -> Unit,
-    onCloseTerminal: (Int) -> Unit,
-    onNewTerminal: () -> Unit
+    onSelectFiles: () -> Unit = {},
+    onSelectLogcat: () -> Unit = {},
+    onSelectTerminal: (Int) -> Unit = {},
+    onCloseTerminal: (Int) -> Unit = {},
+    onNewTerminal: () -> Unit = {}
 ) {
     val strings by StringsManager.strings.collectAsState()
     Surface(color = FluentTheme.colors.subtleFill.secondary) {
@@ -354,7 +355,7 @@ private fun TerminalTabBar(
                     }
                 }
 
-                sessions.forEachIndexed { index, _ ->
+                repeat(terminalTabCount) { index ->
                     Row(
                         modifier = Modifier
                             .padding(start = 4.dp)

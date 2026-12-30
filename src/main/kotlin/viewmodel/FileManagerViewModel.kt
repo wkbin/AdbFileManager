@@ -1442,6 +1442,9 @@ class FileManagerViewModel(
         }
     }
 
+    fun peekThumbnailBitmap(file: FileItem): androidx.compose.ui.graphics.ImageBitmap? =
+        peekThumbnailBitmapImpl(file)
+
     suspend fun fetchThumbnailFile(file: FileItem): File? = fetchThumbnailFileImpl(file)
 
     suspend fun scanRemoteSyncEntries(maxDepth: Int = 5): List<model.SyncFileEntry> =

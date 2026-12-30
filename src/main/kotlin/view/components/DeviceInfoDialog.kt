@@ -49,18 +49,36 @@ fun DeviceInfoDialog(
 ) {
     if (!visible) return
 
-    val strings by StringsManager.strings.collectAsState()
-    var confirmRebootMode by remember { mutableStateOf<RebootMode?>(null) }
-    val scrollState = rememberScrollState()
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        DialogSurface(
+        DeviceInfoDialogContent(
+            deviceInfo = deviceInfo,
+            isLoading = isLoading,
+            onRefresh = onRefresh,
+            onReboot = onReboot,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+internal fun DeviceInfoDialogContent(
+    deviceInfo: DeviceDetailedInfo?,
+    isLoading: Boolean,
+    onRefresh: () -> Unit = {},
+    onReboot: (RebootMode) -> Unit = {},
+    onDismiss: () -> Unit = {}
+) {
+    val strings by StringsManager.strings.collectAsState()
+    var confirmRebootMode by remember { mutableStateOf<RebootMode?>(null) }
+    val scrollState = rememberScrollState()
+
+    DialogSurface(
             modifier = Modifier
                 .padding(horizontal = 16.dp).widthIn(max = 960.dp).fillMaxWidth()
-                .heightIn(max = 760.dp).fillMaxHeight(0.9f),
+                .heightIn(max = 820.dp).fillMaxHeight(0.92f),
             shape = FluentTheme.shapes.overlay,
 
             color = FluentTheme.colors.background.solid.tertiary
@@ -68,7 +86,7 @@ fun DeviceInfoDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp)
+                    .padding(20.dp)
             ) {
                 // Header
                 Row(
@@ -108,9 +126,9 @@ fun DeviceInfoDialog(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = FluentTheme.colors.stroke.divider.default)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 if (isLoading && deviceInfo == null) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -124,7 +142,7 @@ fun DeviceInfoDialog(
                     ScrollableColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         scrollState = scrollState,
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // 1. Basic Device Specs Card
                         Card(
@@ -235,7 +253,6 @@ fun DeviceInfoDialog(
                 }
             }
         }
-    }
 
     // Confirmation dialog for reboot
     confirmRebootMode?.let { mode ->

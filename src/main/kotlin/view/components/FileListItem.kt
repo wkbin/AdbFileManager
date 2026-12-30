@@ -625,6 +625,7 @@ fun FileGridTile(
     isSelected: Boolean,
     fetchThumbnail: suspend () -> File?,
     onClick: () -> Unit,
+    initialThumbnail: (() -> ImageBitmap?)? = null,
     isHighlighted: Boolean = false,
     isFocused: Boolean = false,
     onFocusItem: (() -> Unit)? = null,
@@ -654,12 +655,19 @@ fun FileGridTile(
     var isHovered by remember { mutableStateOf(false) }
     var lastPressModifiers by remember { mutableStateOf(PointerKeyboardModifiers(0)) }
     val isImage = !file.isDir && isImageFile(file.fileName)
+    val cachedInitial = remember(directoryKey, file.fileName, file.sizeBytes) {
+        if (isImage) initialThumbnail?.invoke() else null
+    }
     val thumbnailBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = cachedInitial,
         key1 = directoryKey,
         key2 = file.fileName,
         key3 = file.sizeBytes
     ) {
+        if (cachedInitial != null) {
+            value = cachedInitial
+            return@produceState
+        }
         value = if (isImage) {
             val resolved = fetchThumbnail()
             if (resolved != null && resolved.isFile) {

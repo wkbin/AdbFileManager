@@ -82,6 +82,31 @@ fun SqlitePreviewDialog(
 ) {
     if (!visible) return
 
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        SqlitePreviewDialogContent(
+            dbName = dbName,
+            dbFile = dbFile,
+            isLoading = isLoading,
+            error = error,
+            onExportSuccess = onExportSuccess,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@Composable
+internal fun SqlitePreviewDialogContent(
+    dbName: String,
+    dbFile: File?,
+    isLoading: Boolean,
+    error: String?,
+    initialShowSchema: Boolean = false,
+    onExportSuccess: () -> Unit = {},
+    onDismiss: () -> Unit = {}
+) {
     val strings by StringsManager.strings.collectAsState()
     val scope = rememberCoroutineScope()
     var tables by remember(dbFile) { mutableStateOf<List<SqliteReader.TableSchema>>(emptyList()) }
@@ -89,7 +114,7 @@ fun SqlitePreviewDialog(
     var pageData by remember(dbFile) { mutableStateOf<SqliteReader.TablePageData?>(null) }
     var pageOffset by remember(dbFile) { mutableIntStateOf(0) }
     var filterQuery by remember(dbFile) { mutableStateOf("") }
-    var showSchema by remember(dbFile) { mutableStateOf(false) }
+    var showSchema by remember(dbFile) { mutableStateOf(initialShowSchema) }
     var parseError by remember(dbFile) { mutableStateOf<String?>(null) }
     var csvExportMessage by remember(dbFile) { mutableStateOf<String?>(null) }
     var csvExportFailed by remember(dbFile) { mutableStateOf(false) }
@@ -138,11 +163,7 @@ fun SqlitePreviewDialog(
             .onFailure { parseError = it.message ?: strings.sqliteReadFailed }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        DialogSurface(
+    DialogSurface(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
                 .widthIn(max = 1080.dp)
@@ -393,7 +414,6 @@ fun SqlitePreviewDialog(
                 }
             }
         }
-    }
 
     inspectedCell?.let { (column, value) ->
         AlertDialog(

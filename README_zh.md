@@ -1,13 +1,36 @@
-# ADB 文件管理器
+<div align="center">
+  <img src="packaging/icons/app_logo.png" width="96" height="96" alt="ADB 文件管理器图标" />
+  <h1>ADB 文件管理器</h1>
+  <p><strong>基于 Kotlin、Compose Desktop 与 Fluent UI 构建的现代化双栏 Android 桌面文件管理器与开发者工具箱。</strong></p>
 
-*阅读：[English](README.md) | [中文](README_zh.md)*
+  <p>
+    <a href="https://kotlinlang.org/"><img src="https://img.shields.io/badge/Kotlin-2.4.10-blue.svg" alt="Kotlin" /></a>
+    <a href="https://www.jetbrains.com/lp/compose-multiplatform/"><img src="https://img.shields.io/badge/Compose-1.9.0-green.svg" alt="Compose" /></a>
+    <a href="https://github.com/wkbin/AdbFileManager/releases/latest"><img src="https://img.shields.io/badge/version-v3.4.0-orange.svg" alt="Version" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(arm64%2Fx64)%20%7C%20Linux-informational.svg" alt="Platform" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey.svg" alt="License" /></a>
+  </p>
 
-一款使用 Kotlin、Compose Desktop 和 Fluent UI 构建、通过 ADB 浏览和管理 Android 设备的桌面文件管理器。
+  <p>
+    <a href="https://github.com/wkbin/AdbFileManager/releases/latest"><strong>下载最新安装包</strong></a>
+    &nbsp;·&nbsp;
+    <a href="README.md">English</a>
+    &nbsp;·&nbsp;
+    <a href="README_zh.md">简体中文</a>
+  </p>
+</div>
 
-![Kotlin](https://img.shields.io/badge/Kotlin-2.4.10-blue.svg)
-![Compose](https://img.shields.io/badge/Compose-1.9.0-green.svg)
-![Version](https://img.shields.io/badge/version-v3.4.0-orange.svg)
-![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
+<p align="center">
+  <img src="docs/images/hero-dual-pane.png" width="100%" alt="双栏文件管理与后台并发传输队列" />
+</p>
+
+## 界面预览
+
+| Fluent 深色主题与缩略图网格 | 停靠式 Logcat 与多标签彩色终端 |
+| :---: | :---: |
+| <img src="docs/images/dark-grid-thumbnails.png" width="100%" alt="深色主题与缩略图网格视图" /> | <img src="docs/images/logcat-and-terminal.png" width="100%" alt="停靠式 Logcat 与多标签终端" /> |
+| **设备硬件、电池健康与存储仪表盘** | **内置 SQLite3 数据库与 DDL 查看器** |
+| <img src="docs/images/device-dashboard.png" width="100%" alt="设备状态与信息仪表盘" /> | <img src="docs/images/sqlite-viewer.png" width="100%" alt="内置 SQLite3 数据库查看器" /> |
 
 ## 主要功能
 
